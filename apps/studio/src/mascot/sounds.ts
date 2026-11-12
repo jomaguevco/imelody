@@ -174,58 +174,50 @@ export function chirp(kind: ChirpKind): [number, number][] {
     P(at, hz(midi) * (up ? 0.74 : 1.06), hz(midi), hz(midi) * (up ? 0.93 : 0.72), dur, vol, flutter);
   /** Una nota de kalimba debajo (suave). */
   const K = (at: number, midi: number, vol = 0.5, dur = 0.9, bell = false) => tine(c, b, t0 + at, midi, vol, dur, bell);
-  // Cada sonido es una frasecita musical en Do mayor: los píos cantan las notas del acorde (en la octava del pollito,
-  // 2,6-4,2 kHz) y una kalimba las armoniza dos octavas más abajo. Antes eran píos sueltos, sin música.
+  /**
+   * Frase: una melodía de kalimba (`notes`: [inicio s, nota MIDI, duración s]) con su armonía de campanita (`chord`,
+   * al final) y píos que cantan las notas marcadas con `sing` (dos octavas arriba, en la voz del pollito).
+   */
+  const phrase = (notes: [number, number, number, boolean?][], chord: number[] = [], chordAt = 0, vol = 0.5) => {
+    notes.forEach(([at, m, d, sing], k) => {
+      // Un poco de expresión: la última nota algo más fuerte y larga.
+      const last = k === notes.length - 1;
+      K(at, m, vol * (last ? 1.1 : 0.9), d * (last ? 1.4 : 1), last);
+      if (sing) N(at, m + 24, Math.min(0.11, d * 0.6), last ? 1 : 0.85);
+    });
+    chord.forEach((m, k) => K(chordAt + k * 0.025, m, vol * 0.42, 1.6, true));
+  };
+  // Cada sentimiento es una frasecita en Do mayor (pentatónica: siempre suena bonita), como el sello sonoro de una
+  // app de música: kalimba + campanas + los píos de Dyli cantando las notas importantes.
   switch (kind) {
-    case 'happy': // contento: arpegio mayor que sube (Do-Mi-Sol)
-      N(0, 100, 0.07); // Mi7
-      N(0.1, 103, 0.07); // Sol7
-      N(0.2, 108, 0.09, 1.05); // Do8
-      K(0, 76, 0.45);
-      K(0.1, 79, 0.45);
-      K(0.2, 84, 0.55, 1.1);
+    case 'happy': // contento: sube saltando y responde (Sol-Do-Mi-Sol … Mi-Do)
+      phrase([[0, 67, 0.4], [0.09, 72, 0.4, true], [0.18, 76, 0.4], [0.27, 79, 0.5, true], [0.45, 76, 0.4], [0.54, 84, 0.9, true]], [60, 67, 76], 0.54);
       break;
-    case 'tuned': // ¡afinada!: arpegio de séptima mayor y un acorde de campanas, con trino al final
-      [100, 103, 107, 108].forEach((m, k) => {
-        N(k * 0.085, m, 0.06, 0.9 + k * 0.05);
-        K(k * 0.085, m - 24, 0.4);
-      });
-      N(0.38, 108, 0.16, 1.05, true, 48);
-      K(0.38, 72, 0.45, 1.6, true);
-      K(0.38, 79, 0.35, 1.6, true);
-      K(0.38, 84, 0.3, 1.6, true);
+    case 'tuned': // ¡afinada!: arpegio que sube hasta arriba, trino y acorde brillante
+      phrase([[0, 72, 0.35], [0.07, 76, 0.35, true], [0.14, 79, 0.35], [0.21, 83, 0.35, true], [0.28, 84, 0.4], [0.36, 88, 1.1, true]], [60, 64, 67, 72], 0.36);
+      N(0.52, 112, 0.05, 0.6, true, 48);
+      N(0.6, 110, 0.05, 0.5, true, 48);
       break;
-    case 'done': // ¡hecho!: «ta-dá» de quinta a tónica
-      N(0, 103, 0.07);
-      N(0.13, 108, 0.12, 1.05);
-      K(0, 79, 0.5);
-      K(0.13, 84, 0.6, 1.3, true);
+    case 'done': // ¡hecho!: «ta-ta-tá … ta-dá» (Sol-La-Do … Mi-Do)
+      phrase([[0, 67, 0.3], [0.08, 69, 0.3], [0.16, 72, 0.5, true], [0.36, 76, 0.4, true], [0.46, 84, 1.0, true]], [60, 64, 67], 0.46);
       break;
-    case 'pip': // al tocarlo: un «¡pío!» con su nota
-      N(0, 103, 0.075);
-      K(0, 79, 0.4, 0.6);
+    case 'pip': // al tocarlo: «¿sí?» de dos notas que sube (Mi-Sol) con un pío
+      phrase([[0, 76, 0.35, true], [0.1, 79, 0.6, true]], [], 0, 0.45);
       break;
-    case 'flat': // «¿pío?» (nota baja): tercera menor que sube, como preguntando
-      P(0, hz(97), hz(98), hz(103), 0.17, 0.95);
-      K(0, 74, 0.35, 0.5);
-      K(0.12, 77, 0.4, 0.7);
+    case 'flat': // nota baja: pregunta que sube (Re-Fa-La … ¿Do?)
+      phrase([[0, 62, 0.3], [0.1, 65, 0.3], [0.2, 69, 0.3], [0.32, 72, 0.6, true]], [], 0, 0.42);
+      P(0.32, hz(95), hz(96), hz(98), 0.15, 0.8);
       break;
-    case 'sharp': // nota alta: intervalo que baja (un poco quejoso)
-      P(0, hz(104), hz(105), hz(98), 0.19, 0.9);
-      K(0, 81, 0.35, 0.5);
-      K(0.12, 77, 0.35, 0.7);
+    case 'sharp': // nota alta: frase que baja, un poco quejosa (La-Fa-Re)
+      phrase([[0, 81, 0.3, true], [0.11, 77, 0.3], [0.22, 74, 0.6, true]], [], 0, 0.42);
       break;
-    case 'think': // pensando: marimba suave en cuartas y un piíto
-      K(0, 67, 0.3, 0.7);
-      K(0.28, 72, 0.25, 0.7);
-      N(0.28, 103, 0.05, 0.4);
+    case 'think': // pensando: marimba suave que da vueltas (Sol-La-Mi … Re)
+      phrase([[0, 67, 0.5], [0.22, 69, 0.5], [0.44, 64, 0.5], [0.7, 74, 0.7, true]], [], 0, 0.28);
       break;
-    case 'sleep': // dormirse: nanita que baja (Sol-Mi-Do) con píos lentos que se apagan
-      K(0, 79, 0.3, 1.2, true);
-      K(0.45, 76, 0.25, 1.2, true);
-      K(0.9, 72, 0.22, 1.6, true);
-      N(0, 98, 0.16, 0.45, false, 20);
-      N(0.5, 96, 0.2, 0.3, false, 16);
+    case 'sleep': // dormirse: nana que baja despacio (Sol-Mi-Re-Do) con píos lentos que se apagan
+      phrase([[0, 79, 0.9], [0.4, 76, 0.9], [0.8, 74, 0.9], [1.25, 72, 1.6]], [48, 55, 64], 1.25, 0.26);
+      N(0, 98, 0.16, 0.4, false, 20);
+      N(0.8, 96, 0.2, 0.28, false, 16);
       break;
   }
   return peeps;

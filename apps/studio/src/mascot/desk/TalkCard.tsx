@@ -237,11 +237,11 @@ export function TalkCard({ a, wake }: { a: Assistant; wake?: { on: boolean; set:
       {wake && (
         <label className="dyli-check">
           <input type="checkbox" checked={wake.on} onChange={(e) => wake.set(e.target.checked)} />
-          Escuchar «Dyli» siempre {wake.on && <span className={`dyli-wake ${wake.listening ? 'on' : ''}`}>{wake.listening ? '· atento' : '· preparando…'}</span>}
+          Escuchar «Hola, Dyli» siempre {wake.on && <span className={`dyli-wake ${wake.listening ? 'on' : ''}`}>{wake.listening ? '· atento' : '· preparando…'}</span>}
         </label>
       )}
       <div className="dyli-talk-foot">
-        <small>Di «Dyli», mantenlo pulsado o Ctrl+Alt+D{!st.voice ? ' · sin voz: añade la clave de ElevenLabs' : ''}</small>
+        <small>Di «Hola, Dyli», mantenlo pulsado o Ctrl+Alt+D{!st.voice ? ' · sin voz: añade la clave de ElevenLabs' : ''}</small>
         <button className="dyli-link" onClick={() => setSetup(true)}>Claves</button>
       </div>
     </div>

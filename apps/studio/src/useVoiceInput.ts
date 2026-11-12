@@ -44,7 +44,9 @@ export type VoiceReading = {
   blocked?: boolean;
 };
 
-export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { getReference?: () => MediaStream | null } = {}) {
+export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { getReference?: () => MediaStream | null; getStream?: () => MediaStream | null } = {}) {
+  const streamGetter = useRef(options.getStream);
+  streamGetter.current = options.getStream;
   const refGetter = useRef(options.getReference);
   refGetter.current = options.getReference;
   const refLive = useRef<{ ctx: AudioContext; analyser: AnalyserNode } | null>(null);
@@ -104,10 +106,23 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
       const scores: number[] = [];
       const debug = (() => { try { return localStorage.getItem('imelody.debug') === '1'; } catch { return false; } })();
       const recentRef: number[] = [];
+      /* Cuánto oye el micro de la canción: (nivel del micro − nivel de la canción) cuando la canción suena, por lo
+         bajo (percentil 10 de los últimos ~10 s: los momentos sin tu voz). Con auriculares o el micro lejos sale muy
+         bajo (en una sesión real, −55 dB: el micro oía la canción a −65 dB) y entonces una voz a −5 dB no puede ser
+         «canción colada», aunque el espectro se parezca (cantas lo mismo que la voz original): antes el filtro de
+         espectro tiraba ahí el 45 % de las lecturas de tu voz. */
+      const coupling: number[] = [];
+      const couplingDb = () => {
+        if (coupling.length < 50) return null;
+        const c = coupling.slice().sort((a, b) => a - b);
+        return c[Math.floor(c.length * 0.1)]!;
+      };
       await input.start({
         deviceId: device?.id,
         channel,
         voice: echo,
+        // Un móvil por la wifi («Dyli Mic»), si se eligió: su voz en vez del micro del PC.
+        stream: streamGetter.current?.() ?? undefined,
         frameSize: () => 2048,
         // Una lectura cada 20 ms (antes 50): la bola reacciona antes a la voz.
         hopMs: 20,
@@ -132,13 +147,24 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
           }
           // Se canta si se oye claramente por encima del fondo (12 dB) y por encima de −48 dBFS.
           if (level < -48 || level < floorDb + 12) {
+            if (refDb !== undefined && refDb > -40) {
+              coupling.push(level - refDb);
+              if (coupling.length > 500) coupling.shift();
+            }
             handler.current({ midi: null, level, refDb });
             return;
           }
           const p = estimatePitch(frame.samples, frame.sampleRate);
           // Una voz afinada es muy periódica; el ruido, la respiración o las consonantes, no.
           const midi = p && p.clarity >= 0.75 && p.frequency > 75 && p.frequency < 1050 ? 69 + 12 * Math.log2(p.frequency / 440) : null;
-          const verdict = midi !== null && ref ? bleed.judge(frame.samples, frame.sampleRate, p!.frequency) : null;
+          if (refDb !== undefined && refDb > -40) {
+            coupling.push(level - refDb);
+            if (coupling.length > 500) coupling.shift();
+          }
+          const cpl = couplingDb();
+          // Tu voz muy por encima (15 dB) de lo que el micro capta de la canción: es tu voz, sin más.
+          const clearlyVoice = cpl !== null && refDb !== undefined && level - refDb > cpl + 15;
+          const verdict = midi !== null && ref && !clearlyVoice ? bleed.judge(frame.samples, frame.sampleRate, p!.frequency) : null;
           if (debug && verdict) {
             const w = window as unknown as { __imelodyBleed?: unknown[] };
             (w.__imelodyBleed ??= []).push([Math.round(midi! * 10) / 10, Math.round(verdict.score * 100) / 100, verdict.gain === null ? null : Math.round(verdict.gain * 1000) / 1000, Math.round(level), Math.round(refDb ?? -100)]);

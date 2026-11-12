@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono de Dyli Mic: el pollito perla (Dyli) con su cresta, sobre fondo oscuro. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#15131c" android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z" />
+    <!-- cresta de 3 lóbulos -->
+    <path android:fillColor="#ff6b8a" android:pathData="M46,30a6,7 0,1 1,8 -4a6,7 0,1 1,8 4l-2,6h-12z" />
+    <!-- cuerpo perla -->
+    <path android:fillColor="#f4efe8" android:pathData="M54,32c16,0 26,12 26,28c0,17 -12,28 -26,28c-14,0 -26,-11 -26,-28c0,-16 10,-28 26,-28z" />
+    <!-- ojos -->
+    <path android:fillColor="#1b1726" android:pathData="M45,55a3.5,4 0,1 1,0.01 0z M63,55a3.5,4 0,1 1,0.01 0z" />
+    <!-- pico -->
+    <path android:fillColor="#ffc24a" android:pathData="M49,62l5,6l5,-6z" />
+    <!-- ondas del micro -->
+    <path android:strokeColor="#2bffc6" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M84,48c4,4 4,12 0,16 M90,42c8,8 8,20 0,28" />
+</vector>

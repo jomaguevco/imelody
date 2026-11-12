@@ -25,6 +25,7 @@ app.on('before-quit', () => {
 });
 const { registerAssistant } = require('./assistant.cjs');
 const { registerPublishing } = require('./publishing.cjs');
+const { registerPhoneMic } = require('./phonemic.cjs');
 
 let mainWin = null;
 
@@ -271,6 +272,7 @@ app.whenReady().then(() => {
   registerMedia();
   registerAssistant();
   registerPublishing();
+  registerPhoneMic();
   createWindow();
   // Dyli puede abrir iMelody (o traerla delante) y llevarte a una sección.
   registerBuddy({

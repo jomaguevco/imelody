@@ -124,6 +124,8 @@ export interface KaraokeBallOptions {
   /** Rigidez de la onda de la bola (1/s; 48 por defecto) y su velocidad máxima (semitonos/s; 60). */
   stiffness?: number;
   vmax?: number;
+  /** Cuánto endurece el imán el muelle de la bola al acertar (0,7 por defecto: ×1,7). */
+  firm?: number;
   /** Suavizado de la altura dentro de una nota (Hz; 0,8 por defecto: más bajo, menos vibrato). */
   minCutoff?: number;
 }
@@ -134,10 +136,13 @@ export class KaraokeBall {
     this.motion = this.newMotion();
   }
   private newMotion(): WaveMotion {
-    // 32 y tope 90 (antes 48 y 60): los saltos grandes de nota dibujan una «S» suave en vez de una esquina
+    // 22, tope 60 e imán que endurece solo ×1,3 (antes 32, 90 y ×1,7): al acertar, el muelle se endurecía tanto que
+    // cada cambio de nota era casi un escalón (~90 ms). Simulador (3 canciones): aceleración p95 ÷2, tirón máx ÷2-6,
+    // llegada a la nota ~190 ms (antes ~110). Lo pidió el usuario: curvas, no esquinas.
+    // Antes: 32 y tope 90 (antes 48 y 60): los saltos grandes de nota dibujan una «S» suave en vez de una esquina
     // (simulador: tirón máximo ÷2,5 y picos de aceleración −20 %, a cambio de llegar ~25 ms más tarde a la nota).
-    const w = this.opts.stiffness ?? 32;
-    return new WaveMotion(w, w, this.opts.vmax ?? 90);
+    const w = this.opts.stiffness ?? 22;
+    return new WaveMotion(w, w, this.opts.vmax ?? 60);
   }
   private newFilter(): OneEuroFilter {
     return new OneEuroFilter(this.opts.minCutoff ?? 0.8);
@@ -230,7 +235,7 @@ export class KaraokeBall {
     }
     else if (this.y !== null) target = this.motion.u;
     else target = u.restMidi;
-    this.y = this.motion.step(target, dt, 1 + 0.7 * this.mag);
+    this.y = this.motion.step(target, dt, 1 + (this.opts.firm ?? 0.3) * this.mag);
     this.v = this.motion.v;
   }
 }

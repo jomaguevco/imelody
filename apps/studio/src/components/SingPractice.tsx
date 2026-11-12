@@ -20,6 +20,10 @@ import {
 } from '@imelody/core';
 import { type VoiceReading, useVoiceInput } from '../useVoiceInput';
 import { useFriendVoice } from '../useFriendVoice';
+import { type PhonePlayer, phoneBridge, phoneMics } from '../phoneMics';
+import { QrCode } from './QrCode';
+import { useInputMeters } from '../useInputMeters';
+import { KaraokeBoard, pcSingerName, recordScore, songRank } from './KaraokeBoard';
 import { SmoothFill } from './SmoothBar';
 
 /** Segundos visibles antes y después del «ahora» (el «ahora» va a un tercio: se ve lo que viene). */
@@ -158,7 +162,10 @@ export function SingPractice({
   voiced,
   onSeek,
   getSongStream,
+  title = '',
 }: {
+  /** El nombre de la canción (para la tabla de puntajes). */
+  title?: string;
   /** Lo que suena de la canción (para quitarlo del sonido del PC al cantar con un amigo por Discord). */
   getSongStream?: () => MediaStream | null;
   /** Llevar la canción a un segundo (para «Otra vez»). */
@@ -180,7 +187,27 @@ export function SingPractice({
 }) {
   const line: LineNote[] = useMemo(() => singTargets(vocalLine(notes), { words, voiced: voiced ?? undefined }), [notes, words, voiced]);
   const [level, setLevel] = useState<SingLevel>('media');
-  const scorer = useMemo(() => new SingScorer(line, level, LATENCY), [line, level]);
+  /* Retraso extra de un móvil (wifi + colchón contra cortes): su voz llega más tarde que la del micro del PC, así
+     que se juzga y se dibuja con ese retraso (si no, cada nota saldría tarde). Ajustable en la sala de móviles. */
+  const [phoneLag, setPhoneLagState] = useState(() => {
+    try {
+      const v = Number(localStorage.getItem('imelody.karaoke.phoneLag'));
+      return Number.isFinite(v) && v > 0 ? v : 0.15;
+    } catch {
+      return 0.15;
+    }
+  });
+  const setPhoneLag = (v: number) => {
+    setPhoneLagState(v);
+    try {
+      localStorage.setItem('imelody.karaoke.phoneLag', String(v));
+    } catch {
+      /* nada */
+    }
+  };
+  const [phone1On, setPhone1On] = useState(false);
+  const meLat = LATENCY + (phone1On ? phoneLag : 0);
+  const scorer = useMemo(() => new SingScorer(line, level, meLat), [line, level, meLat]);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const lyricsRef = useRef<HTMLDivElement>(null);
@@ -209,7 +236,9 @@ export function SingPractice({
   const duetRef = useRef(duet);
   duetRef.current = duet;
   const [friendLatency, setFriendLatency] = useState(FRIEND_LATENCY_DEFAULT);
-  const friendScorer = useMemo(() => new SingScorer(line, level, friendLatency), [line, level, friendLatency]);
+  const [phoneMode, setPhoneMode] = useState(false);
+  const friendLat = phoneMode ? LATENCY + phoneLag : friendLatency;
+  const friendScorer = useMemo(() => new SingScorer(line, level, friendLat), [line, level, friendLat]);
   const friendVs = useRef<BallState>(newBall());
   const friendFollow = useRef(new VoiceFollower());
   const friendTrail = useRef<Trail[]>([]);
@@ -217,9 +246,11 @@ export function SingPractice({
   const [friendSummary, setFriendSummary] = useState<SingResult | null>(null);
   const [friendHud, setFriendHud] = useState({ score: 0, combo: 0, accuracy: 0 });
   const friendShown = useRef(0);
-  const friend = useFriendVoice((r) => feedVoice(friendFollow.current, friendGap.current, r, friendLatency), () => getSongStream?.() ?? null);
+  const friend = useFriendVoice((r) => feedVoice(friendFollow.current, friendGap.current, r, friendLat), () => getSongStream?.() ?? null);
   const [hud, setHud] = useState({ score: 0, combo: 0, accuracy: 0, pos: 0 });
   const [summary, setSummary] = useState<SingResult | null>(null);
+  /** Puesto del último puntaje entre los de esta canción (1 = ¡récord!). */
+  const [rankNow, setRankNow] = useState(0);
   const [active, setActive] = useState(false);
   // Cantando, Dyli casi se congela (el karaoke necesita todos los fotogramas).
   useEffect(() => {
@@ -272,7 +303,84 @@ export function SingPractice({
     const ni = noteAt(line, t);
     f.feed({ midi }, performance.now(), ni >= 0 ? line[ni]![2] : null);
   };
-  const voice = useVoiceInput((r) => feedVoice(meFollow.current, meGap.current, r, LATENCY), { getReference: () => getSongStream?.() ?? null });
+  /* ---------- Micrófonos móviles («Dyli Mic»): el móvil 1 canta en tu lugar y el móvil 2 es el dúo ---------- */
+  const [phoneRoom, setPhoneRoom] = useState<{ code: string; ips: string[]; webPort: number | null } | null>(null);
+  const [phones, setPhones] = useState<PhonePlayer[]>([]);
+  const phonesRef = useRef(phones);
+  phonesRef.current = phones;
+  const [phoneLevels, setPhoneLevels] = useState<Record<number, number>>({});
+  useEffect(() => {
+    const b = phoneBridge();
+    if (!b) return undefined;
+    void b.status().then((st) => {
+      if (st) {
+        setPhoneRoom({ code: st.code, ips: st.ips, webPort: st.webPort });
+        setPhones(st.players);
+      }
+    });
+    return b.onPlayers((list) => {
+      for (const p of list) phoneMics.setRate(p.player, p.rate);
+      setPhones(list);
+    });
+  }, []);
+  useEffect(() => {
+    if (!phoneRoom) return undefined;
+    phoneMics.listen();
+    const id = window.setInterval(() => setPhoneLevels(Object.fromEntries(phoneMics.levels)), 80);
+    return () => window.clearInterval(id);
+  }, [phoneRoom]);
+  const openPhoneRoom = async () => {
+    const r = await phoneBridge()?.open();
+    if (r) setPhoneRoom({ code: r.code, ips: r.ips, webPort: r.webPort });
+  };
+  const closePhoneRoom = async () => {
+    await phoneBridge()?.close();
+    setPhoneRoom(null);
+    setPhones([]);
+    phoneMics.reset();
+  };
+  const phoneOf = (n: number) => phonesRef.current.find((p) => p.player === n) ?? null;
+  useEffect(() => {
+    if (!active) setPhone1On(phones.some((p) => p.player === 1));
+  }, [phones, active]);
+  useEffect(() => {
+    if (!active) setPhoneMode(!!phoneRoom);
+  }, [phoneRoom, active]);
+  useEffect(() => {
+    if (!phoneRoom) return undefined;
+    const id = window.setInterval(() => {
+      void phoneBridge()
+        ?.status()
+        .then((st) => {
+          if (!st) return;
+          setPhoneRoom((cur) => (cur && (cur.ips.join() !== st.ips.join() || cur.webPort !== st.webPort) ? { code: st.code, ips: st.ips, webPort: st.webPort } : cur));
+        });
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [!!phoneRoom]);
+  /** Nombres de quien canta: el del móvil, o el escrito para el micro del PC; el dúo, el del segundo móvil. */
+  const [pcName, setPcName] = useState(pcSingerName);
+  const singerName = phones.find((p) => p.player === 1)?.name ?? pcName;
+  const duoName = phones.find((p) => p.player === 2)?.name ?? 'Tu amigo';
+  /** Con quién se canta: solo (micro del PC), con móviles (sala abierta) o dúo por Discord. */
+  const singMode: 'solo' | 'phones' | 'discord' = phoneRoom ? 'phones' : duet ? 'discord' : 'solo';
+  const chooseMode = async (m: 'solo' | 'phones' | 'discord') => {
+    if (m === 'phones') {
+      setDuet(false);
+      if (!phoneRoom) await openPhoneRoom();
+      return;
+    }
+    if (phoneRoom) await closePhoneRoom();
+    setDuet(m === 'discord');
+  };
+  /** La página del micrófono (la primera dirección es la de la wifi de casa), con el código ya puesto. */
+  const phoneUrl = phoneRoom?.webPort && phoneRoom.ips[0] ? `https://${phoneRoom.ips[0]}:${phoneRoom.webPort}/?c=${phoneRoom.code}` : null;
+  const voice = useVoiceInput((r) => feedVoice(meFollow.current, meGap.current, r, meLat), {
+    getReference: () => getSongStream?.() ?? null,
+    getStream: () => (phoneOf(1) ? phoneMics.stream(1) : null),
+  });
+
+  const meters = useInputMeters(!active && !phone1On, voice.deviceLabel);
 
   const restart = () => {
     sessionLog.current = newSessionLog();
@@ -312,8 +420,9 @@ export function SingPractice({
     restart();
     setActive(true);
     await voice.start();
-    // Cantando juntos: el sonido del PC (donde llega tu amigo por Discord).
-    if (duet) await friend.start();
+    // Cantando juntos: el segundo móvil si lo hay; si no, el sonido del PC (donde llega tu amigo por Discord).
+    if (phoneOf(2)) await friend.start(phoneMics.stream(2));
+    else if (duet) await friend.start();
     onPlay();
   };
   const stopSinging = () => {
@@ -362,6 +471,19 @@ export function SingPractice({
     /** Cuándo empezó la última nota (el láser y el horizonte destellan con ella). */
     let beatFlash = 0;
     let lastNi = -1;
+    /* La fórmula de los juegos de ritmo: cada acierto se nota al momento, la racha sube de nivel con un aviso
+       grande (10, 25, 50…) y con racha el escenario entero «entra en fiebre» (brilla, late y las estrellas
+       corren más); al fallar se apaga. Así siempre hay una meta a un paso. */
+    let fever = 0;
+    let lastTier = 0;
+    const banners: { text: string; born: number; sub: string }[] = [];
+    let vignette: HTMLCanvasElement | null = null;
+    const TIERS: [number, string, string][] = [
+      [10, '¡En racha!', '10 notas seguidas'],
+      [25, '¡Imparable!', '25 notas seguidas'],
+      [50, '¡Leyenda!', '50 notas seguidas'],
+      [100, '¡Increíble!', '100 notas seguidas'],
+    ];
 
     /** Fuegos artificiales en forma de mariposa: cuatro lóbulos simétricos alrededor de la bola. */
     const butterfly = (bx: number, by: number, n: number, power: number) => {
@@ -446,12 +568,12 @@ export function SingPractice({
       // Notas, rellenos y juicios van en el tiempo de la VOZ (lo que se puntúa, con el retraso del micro):
       // así la barra que pasa bajo la bola es justo la que se está puntuando. Antes se dibujaban en el de
       // la canción y, al cambiar de nota, la bola parecía estar en la siguiente mientras puntuaba la anterior.
-      const xs = (tt: number) => x(tt + LATENCY);
+      const xs = (tt: number) => x(tt + meLat);
       const yOf = (m: number) => bottom - ((m - range.lo) / (range.hi - range.lo)) * (bottom - top);
       // --- Cada cantante: lectura → suavizado → acierto con histéresis → muelle ---
       // Tú siempre; al cantar juntos, también tu amigo (con el retraso de la llamada).
-      const singers: Singer[] = [{ key: 'me', ball: vs.current, follow: meFollow.current, scorer, trail: trail.current, rated: rated.current, latency: LATENCY, hit: NEON_HIT, miss: NEON_MISS, voiced: false }];
-      if (duetRef.current) singers.push({ key: 'friend', ball: friendVs.current, follow: friendFollow.current, scorer: friendScorer, trail: friendTrail.current, rated: friendRated.current, latency: friendLatency, hit: NEON2_HIT, miss: NEON2_MISS, voiced: false });
+      const singers: Singer[] = [{ key: 'me', ball: vs.current, follow: meFollow.current, scorer, trail: trail.current, rated: rated.current, latency: meLat, hit: NEON_HIT, miss: NEON_MISS, voiced: false }];
+      if (duetRef.current || phoneOf(2)) singers.push({ key: 'friend', ball: friendVs.current, follow: friendFollow.current, scorer: friendScorer, trail: friendTrail.current, rated: friendRated.current, latency: friendLat, hit: NEON2_HIT, miss: NEON2_MISS, voiced: false });
       for (const S of singers) {
         const v = S.ball;
         const sref = pos - S.latency;
@@ -496,13 +618,22 @@ export function SingPractice({
         // La curva se suaviza igual, y el último tramo llega siempre hasta la bola.
         const tr = S.trail;
         const lastPt = tr[tr.length - 1];
-        if (active && playing && (!lastPt || pos - lastPt.time >= 0.025 || lastPt.hit !== v.hit || lastPt.voiced !== isVoiced)) tr.push({ time: pos, y: v.y ?? 0, hit: v.hit, voiced: isVoiced });
+        const ty = v.hit && snote ? snote[2] : (v.y ?? 0);
+        if (active && playing && (!lastPt || pos - lastPt.time >= 0.02 || lastPt.hit !== v.hit || lastPt.voiced !== isVoiced)) tr.push({ time: pos, y: ty, hit: v.hit, voiced: isVoiced });
         while (tr.length > 2 && tr[0]!.time < pos - PAST - 0.3) tr.shift();
       }
       if (active && playing && pos > songEnd + 1.5 && !summary) {
-        setSummary(scorer.result());
+        const res = scorer.result();
+        setSummary(res);
         saveSession(sessionLog.current, line.length);
-        if (duetRef.current) setFriendSummary(friendScorer.result());
+        const song = title || 'Canción';
+        setRankNow(songRank(song, res.score));
+        recordScore({ name: phoneOf(1)?.name ?? pcSingerName(), song, score: res.score, stars: res.stars, accuracy: res.accuracy, at: Date.now() });
+        if (duetRef.current || phoneOf(2)) {
+          const fr = friendScorer.result();
+          setFriendSummary(fr);
+          recordScore({ name: phoneOf(2)?.name ?? 'Amigo (Discord)', song, score: fr.score, stars: fr.stars, accuracy: fr.accuracy, at: Date.now() });
+        }
         setActive(false);
         voice.stop();
         friend.stop();
@@ -518,7 +649,7 @@ export function SingPractice({
           L.lastAt = nowMs;
           const me = singers[0]!;
           const r2 = (n: number | null | undefined) => (n === null || n === undefined ? null : Math.round(n * 100) / 100);
-          L.trace.push([r2(pos), r2(me.follow.last.midi), r2(me.ball.y), r2(me.ball.pitch), line[noteAt(line, pos - LATENCY)]?.[2] ?? null, me.ball.hit ? 1 : 0, me.voiced ? 1 : 0, L.lastRaw, L.lastBlocked ? 1 : 0, Math.round(L.lastLevel)]);
+          L.trace.push([r2(pos), r2(me.follow.last.midi), r2(me.ball.y), r2(me.ball.pitch), line[noteAt(line, pos - meLat)]?.[2] ?? null, me.ball.hit ? 1 : 0, me.voiced ? 1 : 0, L.lastRaw, L.lastBlocked ? 1 : 0, Math.round(L.lastLevel)]);
         }
       }
       // Diagnóstico (solo con localStorage «imelody.debug» = 1): para medir desde fuera el retraso y si
@@ -538,7 +669,7 @@ export function SingPractice({
         }));
       }
       // Para lo que sigue (la nota que suena, la letra): el reloj de tu voz.
-      const ref = pos - LATENCY;
+      const ref = pos - meLat;
       const ni = noteAt(line, ref);
       const v = vs.current;
       const isVoiced = singers[0]!.voiced;
@@ -588,7 +719,8 @@ export function SingPractice({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       // Polvo de estrellas que pasa con la canción (pocas y baratas: un píxel cada una).
       const t = nowMs / 1000;
-      const travel = advanced * (W / (PAST + FUTURE));
+      fever += ((osu.current.combo >= 10 && active ? 1 : 0) - fever) * (1 - Math.exp(-dt / 0.5));
+      const travel = advanced * (W / (PAST + FUTURE)) * (1 + fever * 1.5);
       ctx.fillStyle = '#ffffff';
       for (const s of stars) {
         s.x -= (travel * s.z * 0.35) / W;
@@ -693,6 +825,14 @@ export function SingPractice({
             if (g > 0) {
               O.combo++;
               O.best = Math.max(O.best, O.combo);
+              const tier = TIERS.filter(([n]) => O.combo >= n).length;
+              if (tier > lastTier) {
+                lastTier = tier;
+                const [, text, sub] = TIERS[tier - 1]!;
+                banners.push({ text, sub, born: nowMs });
+                rings.current.push({ x: jx, y: yOf(m), age: 0, color: '#a7e5d3' });
+                butterfly(jx, yOf(m), 34, 230);
+              }
               O.comboAt = nowMs;
               O.hp = Math.min(1, O.hp + (g === 300 ? 0.07 : g === 100 ? 0.04 : 0.015));
               hitFx.current.push({ x: jx, y: yOf(m), born: nowMs, color: JUDGE_COLOR[g]! });
@@ -702,6 +842,7 @@ export function SingPractice({
                 O.breakAt = nowMs;
               }
               O.combo = 0;
+              lastTier = 0;
               O.hp = Math.max(0, O.hp - 0.08);
             }
           }
@@ -859,20 +1000,29 @@ export function SingPractice({
         // Curva suavizada solo al dibujarla (la bola no se retrasa): cada punto, media ponderada con sus vecinos
         // (±3 puntos, ~75 ms); los últimos puntos, pegados a la bola, sin tocar. Así un cambio brusco de nota se
         // ve como una onda redonda, sin picos (lo que pidió el usuario: «menos puntiagudo», «curva notable»).
+        // Dos pasos (como el dibujo de una ola, no como una gráfica): 1) mediana de 5 puntos (100 ms), que borra
+        // los picos sueltos (una lectura falsa, una consonante); 2) gaussiana ancha (σ ≈ 90 ms), que convierte
+        // cada cambio en una onda redonda. Pegado a la bola el suavizado se va soltando para llegar justo a ella.
         const n = P.length;
+        const med = P.map((p, k) => {
+          if (k < 2 || k > n - 3) return p.y;
+          const w5 = [P[k - 2]!.y, P[k - 1]!.y, p.y, P[k + 1]!.y, P[k + 2]!.y].sort((a, b) => a - b);
+          return w5[2]!;
+        });
+        const SIG = 4.5;
         const Q = P.map((p, k) => {
-          if (k >= n - 3 || k === 0) return p;
+          if (k === 0 || k >= n - 1) return p;
           let sy = 0;
           let sw = 0;
-          for (let j = -3; j <= 3; j++) {
-            const q = P[Math.max(0, Math.min(n - 1, k + j))]!;
-            const w = Math.exp(-(j * j) / 4.5);
-            sy += q.y * w;
+          for (let j = -9; j <= 9; j++) {
+            const kk = Math.max(0, Math.min(n - 1, k + j));
+            const w = Math.exp(-(j * j) / (2 * SIG * SIG));
+            sy += med[kk]! * w;
             sw += w;
           }
-          // Transición hacia la bola: menos suavizado cuanto más cerca de ella.
-          const near = Math.min(1, (n - 3 - k) / 4);
-          return { ...p, y: p.y + (sy / sw - p.y) * near };
+          const near = Math.min(1, (n - 1 - k) / 10);
+          const soft = 1 - (1 - near) * (1 - near);
+          return { ...p, y: p.y + (sy / sw - p.y) * soft };
         });
         // La curva, más densa (4 puntos por tramo, Catmull-Rom): sobre ella se monta la cinta de neón.
         const R: { x: number; y: number }[] = [];
@@ -1032,6 +1182,71 @@ export function SingPractice({
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
 
+      if (fever > 0.02) {
+        if (!vignette || vignette.width !== canvas.width || vignette.height !== canvas.height) {
+          vignette = document.createElement('canvas');
+          vignette.width = canvas.width;
+          vignette.height = canvas.height;
+          const g = vignette.getContext('2d')!;
+          g.scale(dpr, dpr);
+          const rad = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+          rad.addColorStop(0, 'rgba(56,217,255,0)');
+          rad.addColorStop(0.7, 'rgba(56,217,255,0.18)');
+          rad.addColorStop(1, 'rgba(167,229,211,0.55)');
+          g.fillStyle = rad;
+          g.fillRect(0, 0, W, H);
+        }
+        const beat = 0.75 + 0.25 * Math.max(0, 1 - (nowMs - beatFlash) / 300);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = fever * 0.55 * beat;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(vignette, 0, 0);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      // Avisos de racha: entran grandes con un rebote, se quedan un instante y suben desvaneciéndose.
+      for (let k = banners.length - 1; k >= 0; k--) {
+        const age = (nowMs - banners[k]!.born) / 1600;
+        if (age >= 1) {
+          banners.splice(k, 1);
+          continue;
+        }
+        const b = banners[k]!;
+        const sc = age < 0.12 ? 0.6 + (age / 0.12) * 0.55 : age < 0.22 ? 1.15 - ((age - 0.12) / 0.1) * 0.15 : 1;
+        ctx.save();
+        ctx.translate(W / 2, top + (bottom - top) * 0.32 - Math.max(0, age - 0.6) * 60);
+        ctx.scale(sc, sc);
+        ctx.globalAlpha = age < 0.7 ? 1 : 1 - (age - 0.7) / 0.3;
+        ctx.textAlign = 'center';
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.drawImage(glowOf('#38d9ff'), -220, -70, 440, 120);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `800 52px ${fontFamily}`;
+        ctx.fillText(b.text, 0, 0);
+        ctx.fillStyle = '#a7e5d3';
+        ctx.font = `700 16px ${fontFamily}`;
+        ctx.fillText(b.sub.toUpperCase(), 0, 28);
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+      ctx.textAlign = 'left';
+      // Barra de progreso de la canción (arriba del todo): las frases como tramos y dónde vas.
+      if (line.length) {
+        const s0 = line[0]![0];
+        const span = Math.max(1, songEnd - s0);
+        const px = (tt: number) => ((tt - s0) / span) * W;
+        ctx.fillStyle = 'rgba(255,255,255,0.06)';
+        ctx.fillRect(0, 0, W, 3);
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        for (const ph of scorer.phraseList) ctx.fillRect(px(ph.start), 0, Math.max(1, px(ph.end) - px(ph.start) - 1), 3);
+        const g = ctx.createLinearGradient(0, 0, px(ref), 0);
+        g.addColorStop(0, 'rgba(167,229,211,0.5)');
+        g.addColorStop(1, '#a7e5d3');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, Math.max(0, Math.min(W, px(ref))), 3);
+      }
       // La nota de cada frase, flotando.
       popups.current = popups.current.filter((p) => nowMs - p.born < 1500);
       for (const p of popups.current) {
@@ -1072,7 +1287,7 @@ export function SingPractice({
         const res = scorer.result();
         shownScore.current += (res.score - shownScore.current) * 0.4;
         setHud({ score: Math.round(shownScore.current), combo: scorer.combo, accuracy: res.accuracy, pos });
-        if (duetRef.current) {
+        if (duetRef.current || phoneOf(2)) {
           const fr = friendScorer.result();
           friendShown.current += (fr.score - friendShown.current) * 0.4;
           setFriendHud({ score: Math.round(friendShown.current), combo: friendScorer.combo, accuracy: fr.accuracy });
@@ -1082,7 +1297,7 @@ export function SingPractice({
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scorer, friendScorer, friendLatency, active, playing, line, range, getPosition, getVideo, summary]);
+  }, [scorer, friendScorer, friendLat, meLat, active, playing, line, range, getPosition, getVideo, summary]);
 
   // Letra: la línea de ahora (rellenándose) y la siguiente.
   const pos = hud.pos;
@@ -1101,9 +1316,9 @@ export function SingPractice({
           <span className={`sing-combo ${hud.combo >= 5 ? 'hot' : ''}`}>{hud.combo > 1 ? `×${hud.combo} seguidas` : ' '}</span>
           <span className="sing-acc">{Math.round(hud.accuracy * 100)} % afinado</span>
         </div>
-        {duet && (
+        {(duet || phones.some((p) => p.player === 2)) && (
           <div className="sing-hud sing-hud-friend">
-            <span className="sing-who">Tu amigo</span>
+            <span className="sing-who">{duoName}</span>
             <span className="sing-score">{friendHud.score.toLocaleString('es')}</span>
             <span className={`sing-combo ${friendHud.combo >= 5 ? 'hot' : ''}`}>{friendHud.combo > 1 ? `×${friendHud.combo} seguidas` : ' '}</span>
             <span className="sing-acc">{Math.round(friendHud.accuracy * 100)} % afinado</span>
@@ -1146,12 +1361,14 @@ export function SingPractice({
           <div className="sing-summary">
             {friendSummary && (
               <div className="sing-versus">
-                {summary.score === friendSummary.score ? '¡Empate!' : summary.score > friendSummary.score ? '¡Ganaste tú!' : '¡Ganó tu amigo!'}
-                <span className="muted"> · tú {summary.score.toLocaleString('es')} · tu amigo {friendSummary.score.toLocaleString('es')} ({Math.round(friendSummary.accuracy * 100)} % afinado, {'★'.repeat(friendSummary.stars)})</span>
+                {summary.score === friendSummary.score ? '¡Empate!' : `¡Ganó ${summary.score > friendSummary.score ? singerName : duoName}!`}
+                <span className="muted"> · {singerName} {summary.score.toLocaleString('es')} · {duoName} {friendSummary.score.toLocaleString('es')} ({Math.round(friendSummary.accuracy * 100)} % afinado, {'★'.repeat(friendSummary.stars)})</span>
               </div>
             )}
             <div className="sing-stars">{'★'.repeat(summary.stars)}<span>{'★'.repeat(5 - summary.stars)}</span></div>
+            <div className="sing-who-sang">{singerName}</div>
             <div className="sing-total">{summary.score.toLocaleString('es')} puntos</div>
+            {rankNow > 0 && <div className={`sing-rank ${rankNow === 1 ? 'record' : ''}`}>{rankNow === 1 ? '¡Nuevo récord de esta canción!' : `Puesto ${rankNow} en esta canción`}</div>}
             <div className="muted">{Math.round(summary.accuracy * 100)} % afinado · mejor racha: {summary.bestCombo} notas</div>
             <div className="sing-ratings">
               {(['perfecto', 'genial', 'bien', 'casi', 'fallo'] as const).map((r) => {
@@ -1167,61 +1384,210 @@ export function SingPractice({
         )}
       </div>
 
-      <div className="sing-controls">
-        <div className="seg seg-small" role="group" aria-label="Dificultad">
-          {(Object.keys(SING_LEVEL_LABEL) as SingLevel[]).map((l) => (
-            <button key={l} className={level === l ? 'active' : ''} onClick={() => setLevel(l)} title={l === 'facil' ? 'Margen de un semitono' : l === 'media' ? 'Margen de 60 cents' : 'Margen de 35 cents'}>{SING_LEVEL_LABEL[l]}</button>
-          ))}
-        </div>
-        <div className="seg seg-small" role="group" aria-label="Voz original">
-          {[
-            [0, 'Sin voz'],
-            [0.25, 'Voz de guía'],
-            [1, 'Con voz'],
-          ].map(([v, label]) => (
-            <button key={label} className={Math.abs(guide - (v as number)) < 0.01 ? 'active' : ''} onClick={() => onGuide(v as number)}>{label}</button>
-          ))}
-        </div>
-        <label className="sing-duet" title="Tu amigo canta por Discord (o cualquier llamada): la app escucha el sonido del PC, le quita la canción y le da su propia bola y puntuación">
-          <input type="checkbox" checked={duet} onChange={(e) => setDuet(e.target.checked)} disabled={active} /> Cantar juntos (Discord)
-        </label>
-        {duet && (
-          <label className="muted sing-duet-lag" title="Lo que tarda la llamada: tu amigo canta lo que oye con retraso. Si sus notas siempre salen tarde, súbelo.">
-            Retraso de la llamada
-            <input type="range" min={0} max={0.8} step={0.05} value={friendLatency} onChange={(e) => setFriendLatency(Number(e.target.value))} />
-            {Math.round(friendLatency * 1000)} ms
-          </label>
-        )}
-        <div className="spacer" />
-        <details className="sing-mic">
-          <summary>Micrófono: {voice.channel === 1 ? 'entrada 2' : voice.channel === 'auto' ? 'la que suene' : 'entrada 1'}</summary>
-          <div className="sing-mic-body">
-            <label className="muted">
-              Interfaz{' '}
-              <select value={voice.deviceLabel} onChange={(e) => voice.setDevice(e.target.value)} disabled={active}>
-                <option value="">La predeterminada</option>
-                {voice.devices.map((d) => <option key={d.id} value={d.label}>{d.label}</option>)}
-              </select>
-            </label>
-            <label className="muted">
-              Entrada{' '}
-              <select value={String(voice.channel)} onChange={(e) => voice.setChannel(e.target.value === 'auto' ? 'auto' : (Number(e.target.value) as 0 | 1))} disabled={active}>
-                <option value="0">Entrada 1</option>
-                <option value="1">Entrada 2</option>
-                <option value="auto">La que suene</option>
-              </select>
-            </label>
-            <label className="muted" title="Resta del micro lo que suena por los altavoces: se oye sobre todo tu voz">
-              <input type="checkbox" checked={voice.echo} onChange={(e) => voice.setEcho(e.target.checked)} disabled={active} /> Quitar la música del micro
-            </label>
-            <span className="muted" style={{ fontSize: 12 }}>
-              {voice.echo
-                ? 'Con esto activado, Windows junta las dos entradas de la interfaz: baja la ganancia de la entrada 2 si tienes algo conectado.'
-                : 'Sin cancelación, mejor con auriculares: si la canción sale por los altavoces, el micro la oye.'}
-            </span>
+      <div className="sing-setup">
+        {/* 1 · Cómo cantas */}
+        <section className="sing-card">
+          <header className="sing-card-head">
+            <span className="sing-step">1</span>
+            <div>
+              <h4>Cómo quieres cantar</h4>
+              <span className="muted">Elige antes de empezar</span>
+            </div>
+          </header>
+          <div className="sing-field">
+            <span className="sing-label">Dificultad</span>
+            <div className="seg sing-seg" role="group" aria-label="Dificultad">
+              {(Object.keys(SING_LEVEL_LABEL) as SingLevel[]).map((l) => (
+                <button key={l} className={level === l ? 'active' : ''} onClick={() => setLevel(l)}>{SING_LEVEL_LABEL[l]}</button>
+              ))}
+            </div>
+            <span className="sing-hint">{level === 'facil' ? 'Te da por buena la nota con un semitono de margen.' : level === 'media' ? 'Margen de 60 cents: un poco de exigencia.' : 'Margen de 35 cents: hay que clavar la nota.'}</span>
           </div>
-        </details>
+          <div className="sing-field">
+            <span className="sing-label">Voz original</span>
+            <div className="seg sing-seg" role="group" aria-label="Voz original">
+              {[
+                [0, 'Sin voz'],
+                [0.25, 'De guía'],
+                [1, 'Con voz'],
+              ].map(([v, label]) => (
+                <button key={label} className={Math.abs(guide - (v as number)) < 0.01 ? 'active' : ''} onClick={() => onGuide(v as number)}>{label}</button>
+              ))}
+            </div>
+            <span className="sing-hint">{guide < 0.01 ? 'Solo la música: el cantante eres tú.' : guide < 0.5 ? 'La voz original muy bajita, para no perderte.' : 'La canción completa, con su voz.'}</span>
+          </div>
+        </section>
+
+        {/* 2 · Con quién */}
+        <section className="sing-card">
+          <header className="sing-card-head">
+            <span className="sing-step">2</span>
+            <div>
+              <h4>Con quién cantas</h4>
+              <span className="muted">Solo, con tu móvil o con un amigo</span>
+            </div>
+          </header>
+          <div className="sing-modes" role="radiogroup" aria-label="Con quién cantas">
+            {(
+              [
+                ['solo', 'Solo', 'Con el micro del PC', <path key="i" d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-7 9a7 7 0 0 0 14 0M12 19v2" />],
+                ['phones', 'Móvil', 'Tu móvil como micro · hasta 2', <path key="i" d="M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5ZM11 18.5h2" />],
+                ['discord', 'Dúo online', 'Tu amigo por Discord', <path key="i" d="M4 14v-2a8 8 0 0 1 16 0v2M4 14a2 2 0 0 1 2-2h1v6H6a2 2 0 0 1-2-2v-2Zm16 0a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2v-2Z" />],
+              ] as const
+            ).map(([m, title, sub, icon]) => (
+              <button
+                key={m}
+                role="radio"
+                aria-checked={singMode === m}
+                className={`sing-mode ${singMode === m ? 'on' : ''}`}
+                onClick={() => void chooseMode(m)}
+                disabled={active}
+              >
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
+                <span className="sing-mode-title">{title}</span>
+                <span className="sing-mode-sub">{sub}</span>
+              </button>
+            ))}
+          </div>
+          {singMode === 'discord' && (
+            <label className="sing-field sing-lag" title="Lo que tarda la llamada: tu amigo canta lo que oye con retraso. Si sus notas siempre salen tarde, súbelo.">
+              <span className="sing-label">Retraso de la llamada · {Math.round(friendLatency * 1000)} ms</span>
+              <input type="range" min={0} max={0.8} step={0.05} value={friendLatency} onChange={(e) => setFriendLatency(Number(e.target.value))} />
+              <span className="sing-hint">Los dos con auriculares, para que cada voz vaya a su bola.</span>
+            </label>
+          )}
+          {singMode === 'phones' && <span className="sing-hint">Abajo tienes el código QR para conectar el móvil.</span>}
+        </section>
+
+        {/* 3 · Micrófono */}
+        <section className="sing-card">
+          <header className="sing-card-head">
+            <span className="sing-step">3</span>
+            <div>
+              <h4>Micrófono</h4>
+              <span className="muted">{phones.some((p) => p.player === 1) ? 'Canta el móvil conectado' : 'El del PC'}</span>
+            </div>
+          </header>
+          {phones.some((p) => p.player === 1) ? (
+            <p className="sing-hint">
+              Ahora canta <b>{phones.find((p) => p.player === 1)!.name}</b> desde su móvil. Cierra la sala para volver al micro del PC.
+            </p>
+          ) : (
+            <>
+              <label className="sing-field">
+                <span className="sing-label">Interfaz de audio</span>
+                <select className="sing-select" value={voice.deviceLabel} onChange={(e) => voice.setDevice(e.target.value)} disabled={active}>
+                  <option value="">La predeterminada</option>
+                  {voice.devices.map((d) => <option key={d.id} value={d.label}>{d.label}</option>)}
+                </select>
+              </label>
+              <div className="sing-field">
+                <span className="sing-label">Entrada · habla o canta y mira cuál se mueve</span>
+                <div className="seg sing-seg" role="group" aria-label="Entrada">
+                  {(
+                    [
+                      ['0', 'Entrada 1'],
+                      ['1', 'Entrada 2'],
+                      ['auto', 'La que suene'],
+                    ] as const
+                  ).map(([v, label]) => (
+                    <button
+                      key={v}
+                      type="button"
+                      className={`sing-input ${String(voice.channel) === v ? 'active' : ''}`}
+                      onClick={() => voice.setChannel(v === 'auto' ? 'auto' : (Number(v) as 0 | 1))}
+                      disabled={active}
+                    >
+                      {label}
+                      <span className="in-meter" aria-hidden>
+                        <i style={{ transform: `scaleX(${v === 'auto' ? Math.max(meters.levels[0], meters.levels[1]) : meters.levels[v === '0' ? 0 : 1]})` }} />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                {!meters.stereo && <span className="sing-hint">Windows da esta interfaz en mono: las dos entradas llegan mezcladas.</span>}
+              </div>
+              <label className="sing-switch" title="Resta del micro lo que suena por los altavoces: se oye sobre todo tu voz">
+                <input type="checkbox" checked={voice.echo} onChange={(e) => voice.setEcho(e.target.checked)} disabled={active} />
+                <span className="sing-switch-track" aria-hidden />
+                <span>Quitar la música del micro</span>
+              </label>
+              <span className="sing-hint">
+                {voice.echo
+                  ? 'Windows junta las dos entradas de la interfaz: baja la ganancia de la entrada 2 si tienes algo conectado.'
+                  : 'Mejor con auriculares: si la canción sale por los altavoces, el micro la oye.'}
+              </span>
+            </>
+          )}
+        </section>
       </div>
+
+      {singMode === 'phones' && phoneRoom && (
+        <section className="sing-card phone-room">
+          <div className="phone-qr-col">
+            <div className="phone-qr" aria-label="Código QR para conectar el móvil">
+              {phoneUrl && <QrCode text={phoneUrl} />}
+            </div>
+            <span className="sing-hint">Apunta la cámara del móvil aquí</span>
+          </div>
+          <div className="phone-steps">
+            <h4>Conecta tu móvil como micrófono</h4>
+            <ol>
+              <li>
+                <b>Misma wifi.</b> El móvil tiene que estar en la misma red que este PC.
+              </li>
+              <li>
+                <b>Escanea el código</b> con la cámara (iPhone o Android). Se abre «Dyli Mic» con la sala ya puesta.
+              </li>
+              <li>
+                <b>Si sale «La conexión no es privada»</b>: es normal, el certificado es el de tu propio PC. En iPhone toca{' '}
+                <i>Mostrar detalles</i> → <i>visitar este sitio web</i> → <i>Visitar sitio web</i>.
+              </li>
+              <li>
+                <b>Escribe tu nombre y toca «Unirse».</b> Permite el micrófono y deja la pantalla encendida.
+              </li>
+            </ol>
+            <div className="phone-alt">
+              <span>
+                ¿Sin cámara? Escribe <b className="phone-url">{phoneUrl?.replace(/\/\?.*$/, '')}</b>
+              </span>
+              <span>
+                App Android «Dyli Mic» · código <b className="phone-code-big">{phoneRoom.code}</b>
+              </span>
+            </div>
+          </div>
+          <div className="phone-slots">
+            {[1, 2].map((n) => {
+              const p = phones.find((x) => x.player === n);
+              const lv = Math.min(1, (phoneLevels[n] ?? 0) * 2.5);
+              return (
+                <div key={n} className={`phone-slot ${p ? 'on' : ''}`}>
+                  <span className="phone-avatar">{p ? p.name.trim().charAt(0).toUpperCase() : n}</span>
+                  <div className="phone-slot-body">
+                    <span className="sing-label">{n === 1 ? 'Cantante' : 'Dúo'}</span>
+                    <b>{p ? p.name : n === 1 ? 'Esperando un móvil…' : 'Libre'}</b>
+                    {p ? (
+                      <span className="phone-level"><i style={{ transform: `scaleX(${lv})` }} /></span>
+                    ) : (
+                      <span className="sing-hint">{n === 1 ? 'Mientras, canta el micro del PC' : 'Un segundo móvil canta contigo'}</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            <label className="sing-field phone-lag" title="Si las notas de quien canta con el móvil salen siempre tarde, súbelo; si salen antes, bájalo">
+              <span className="sing-label">Retraso del móvil · {Math.round(phoneLag * 1000)} ms</span>
+              <input type="range" min={0} max={0.5} step={0.01} value={phoneLag} onChange={(e) => setPhoneLag(Number(e.target.value))} disabled={active} />
+            </label>
+            <button className="btn ghost small" onClick={() => void chooseMode('solo')} disabled={active}>Cerrar sala</button>
+          </div>
+        </section>
+      )}
+      <KaraokeBoard
+        song={title || 'Canción'}
+        present={phones.length ? phones.map((p) => p.name).concat(phones.some((p) => p.player === 1) ? [] : [pcName]) : [pcName]}
+        onName={setPcName}
+      />
       {voice.error && <p className="notice-warn">{voice.error}</p>}
       {duet && friend.error && <p className="notice-warn">{friend.error}</p>}
       {duet && friend.listening && (

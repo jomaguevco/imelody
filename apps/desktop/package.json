@@ -33,6 +33,8 @@
       "buddy.cjs",
       "assistant.cjs",
       "publishing.cjs",
+      "phonemic.cjs",
+      "phonemic.html",
       "tools.cjs",
       "scores.cjs",
       "media.cjs",

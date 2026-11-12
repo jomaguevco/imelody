@@ -40,15 +40,22 @@ function edits(a: string, b: string): number {
 }
 const FORMS = ['dyli', 'dili', 'daily', 'deli', 'dilly', 'dylie'];
 
-/** Si el texto llama a Dyli, lo que viene después de su nombre (puede ser ''); si no, null. */
+/** Saludos con los que se llama a Dyli: «Hola, Dyli», «Hey Dyli», «Oye Dyli» (solo su nombre ya no basta). */
+const GREET = ['hola', 'ola', 'hey', 'hei', 'oye', 'ey', 'hello'];
+
+/**
+ * Si el texto llama a Dyli («Hola, Dyli…»), lo que viene después de su nombre (puede ser ''); si no, null.
+ * Hace falta el saludo delante: con solo «Dyli» se despertaba sin que le llamaras (el usuario lo pidió así).
+ */
 export function afterName(text: string): string | null {
-  const m = NAME.exec(text);
-  if (m) return text.slice(m.index + m[0].length).replace(/^[\s,.!¡?¿:;-]+/, '').trim();
-  // Parecido (una letra de diferencia) en las primeras palabras: Whisper a veces escribe «Dilli», «Diley», «Tili»…
   const words = text.split(/[\s,.!¡?¿:;-]+/).filter(Boolean);
-  for (let k = 0; k < Math.min(3, words.length); k++) {
-    const w = words[k]!.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-    if (w.length >= 3 && w.length <= 6 && FORMS.some((f) => edits(w, f) <= 1)) return words.slice(k + 1).join(' ').trim();
+  const norm = (w: string) => w.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  for (let k = 1; k < Math.min(4, words.length); k++) {
+    const g = norm(words[k - 1]!);
+    const w = norm(words[k]!);
+    // Su nombre exacto (o como lo escribe Whisper) o a una letra de diferencia («Dilli», «Diley»…).
+    const isName = NAME.test(w) || (w.length >= 3 && w.length <= 6 && FORMS.some((f) => edits(w, f) <= 1));
+    if (GREET.includes(g) && isName) return words.slice(k + 1).join(' ').trim();
   }
   return null;
 }
@@ -218,18 +225,20 @@ export function wakeChime(): void {
       o.stop(at + dur + 0.05);
     }
   };
-  bell(1318.5, t0, 0.5, 0.16); // Mi6
-  bell(1975.5, t0 + 0.11, 0.7, 0.13); // Si6
-  // Un pío corto que sube, la firma de Dyli.
+  // «Te escucho»: tres campanitas que suben (Sol-Do-Mi, un acorde mayor abierto) y quedan sonando juntas.
+  bell(783.99, t0, 0.9, 0.12); // Sol5
+  bell(1046.5, t0 + 0.08, 0.9, 0.12); // Do6
+  bell(1318.5, t0 + 0.16, 1.1, 0.14); // Mi6
+  // Un pío corto que canta la nota de arriba (Sol7), la firma de Dyli.
   const o = c.createOscillator();
   const g = c.createGain();
   o.type = 'sine';
-  o.frequency.setValueAtTime(2600, t0 + 0.24);
-  o.frequency.exponentialRampToValueAtTime(3600, t0 + 0.31);
-  g.gain.setValueAtTime(0, t0 + 0.24);
-  g.gain.linearRampToValueAtTime(0.06, t0 + 0.255);
-  g.gain.exponentialRampToValueAtTime(0.0006, t0 + 0.34);
+  o.frequency.setValueAtTime(2350, t0 + 0.26);
+  o.frequency.exponentialRampToValueAtTime(3136, t0 + 0.31);
+  g.gain.setValueAtTime(0, t0 + 0.26);
+  g.gain.linearRampToValueAtTime(0.05, t0 + 0.275);
+  g.gain.exponentialRampToValueAtTime(0.0006, t0 + 0.37);
   o.connect(g).connect(c.destination);
-  o.start(t0 + 0.24);
-  o.stop(t0 + 0.36);
+  o.start(t0 + 0.26);
+  o.stop(t0 + 0.39);
 }

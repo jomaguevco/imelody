@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121018">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Dyli Mic</title>
+<style>
+  :root { --bg: #121018; --card: rgba(255,255,255,.07); --line: rgba(255,255,255,.14); --pearl: #f4efe8; --muted: rgba(244,239,232,.62); --neon: #2bffc6; --pink: #ff5ccd; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--pearl); font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 460px; margin: 0 auto; padding: max(28px, env(safe-area-inset-top)) 22px 32px; }
+  h1 { font-size: 34px; font-weight: 600; margin: 0 0 4px; letter-spacing: -.02em; }
+  h1 span { color: var(--neon); }
+  p { color: var(--muted); margin: 0 0 18px; }
+  label { display: block; color: var(--muted); font-size: 13px; margin: 14px 0 6px; }
+  input { width: 100%; padding: 13px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); color: var(--pearl); font-size: 18px; outline: none; }
+  input:focus { border-color: var(--neon); }
+  #code { font-size: 30px; text-align: center; letter-spacing: .3em; font-variant-numeric: tabular-nums; }
+  button { width: 100%; margin-top: 20px; padding: 16px; border: 0; border-radius: 28px; font-size: 18px; font-weight: 600; background: var(--neon); color: var(--bg); }
+  button.ghost { background: var(--card); color: var(--pearl); border: 1px solid var(--line); }
+  button.muted { background: var(--pink); color: var(--bg); }
+  #status { margin-top: 14px; color: var(--muted); min-height: 1.4em; }
+  #who { font-size: 20px; margin-top: 6px; }
+  .meter { height: 18px; border-radius: 9px; background: var(--card); overflow: hidden; margin-top: 14px; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--neon); box-shadow: 0 0 14px var(--neon); border-radius: 9px; transition: width .06s linear; }
+  .hidden { display: none; }
+  small { display: block; color: var(--muted); margin-top: 26px; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Dyli <span>Mic</span></h1>
+  <p>Tu móvil como micrófono para el karaoke de iMelody. Misma wifi que el PC.</p>
+  <div id="form">
+    <label for="name">Tu nombre</label>
+    <input id="name" maxlength="24" autocomplete="nickname">
+    <label for="code">Código de la sala (iMelody → Karaoke → Micrófonos móviles)</label>
+    <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="4">
+    <button id="join">Unirse</button>
+  </div>
+  <div id="live" class="hidden">
+    <div id="who"></div>
+    <div class="meter"><i id="lvl"></i></div>
+    <button id="mute" class="ghost">Silenciar</button>
+    <button id="leave" class="ghost">Salir</button>
+  </div>
+  <div id="status"></div>
+  <small>Consejo: canta con auriculares o lejos de los altavoces y deja la pantalla encendida (si se bloquea, el micro se corta).</small>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+  $('name').value = store.get('dyli.name');
+  $('code').value = new URLSearchParams(location.search).get('c') || store.get('dyli.code');
+  const status = (t) => { $('status').textContent = t; };
+  let s = null; // sesión
+
+  async function post(path, body, type) {
+    const r = await fetch(path, { method: 'POST', body, headers: { 'Content-Type': type || 'application/octet-stream' } });
+    return r.json();
+  }
+
+  $('join').onclick = async () => {
+    const code = $('code').value.trim();
+    const name = $('name').value.trim() || 'iPhone';
+    if (!/^\d{4}$/.test(code)) return status('Escribe el código de 4 números que sale en iMelody.');
+    store.set('dyli.name', name); store.set('dyli.code', code);
+    let stream, ctx;
+    try {
+      // Sin el procesado de llamada (eco, ruido, volumen automático): la voz tal cual, mejor para la afinación.
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      await ctx.resume();
+    } catch (e) {
+      return status('No pude usar el micrófono: ' + (e && e.name === 'NotAllowedError' ? 'no se dio permiso.' : (e && e.message) || e));
+    }
+    status('Conectando…');
+    let j;
+    try { j = await post('/join', JSON.stringify({ code, name, rate: ctx.sampleRate }), 'application/json'); } catch { j = { ok: false, error: 'No llego al PC' }; }
+    if (!j.ok) { stream.getTracks().forEach((t) => t.stop()); ctx.close(); return status(j.error || 'No se pudo entrar.'); }
+    s = { token: j.token, stream, ctx, muted: false, queue: [], queued: 0, busy: false, peak: 0, alive: true };
+    try { s.lock = await navigator.wakeLock?.request('screen'); } catch {}
+    $('form').classList.add('hidden'); $('live').classList.remove('hidden');
+    $('who').textContent = j.player === 1 ? 'Eres el cantante 🎤' : 'Eres el dúo 🎤🎤';
+    status('Conectado. ¡Canta!');
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(1024, 1, 1);
+    const zero = ctx.createGain(); zero.gain.value = 0;
+    src.connect(proc); proc.connect(zero); zero.connect(ctx.destination);
+    s.proc = proc;
+    proc.onaudioprocess = (e) => {
+      const d = e.inputBuffer.getChannelData(0);
+      const out = new Int16Array(d.length);
+      let pk = 0;
+      for (let i = 0; i < d.length; i++) {
+        const v = s.muted ? 0 : Math.max(-1, Math.min(1, d[i]));
+        out[i] = v * 32767;
+        pk = Math.max(pk, Math.abs(v));
+      }
+      s.peak = Math.max(pk, s.peak * 0.85);
+      s.queue.push(out); s.queued += out.length;
+      // Si la wifi se atasca, no se acumula retraso: se tira lo más viejo (más de 0,4 s).
+      while (s.queued > ctx.sampleRate * 0.4) s.queued -= s.queue.shift().length;
+      flush();
+    };
+    s.meter = setInterval(() => { $('lvl').style.width = Math.round(Math.min(1, s.peak * 2.2) * 100) + '%'; }, 60);
+  };
+
+  async function flush() {
+    if (!s || s.busy || !s.queued) return;
+    s.busy = true;
+    const all = new Int16Array(s.queued);
+    let o = 0;
+    for (const q of s.queue) { all.set(q, o); o += q.length; }
+    s.queue = []; s.queued = 0;
+    try {
+      const r = await post('/audio?t=' + s.token, all.buffer);
+      if (!r.ok) return end(r.error === 'gone' ? 'El PC cerró la sala.' : (r.error || 'Desconectado.'));
+    } catch {
+      status('Sin conexión con el PC… reintentando');
+    }
+    if (s) { s.busy = false; if (s.queued >= 1024) flush(); }
+  }
+
+  function end(msg) {
+    if (!s) return;
+    const x = s; s = null;
+    clearInterval(x.meter);
+    if (x.proc) x.proc.onaudioprocess = null;
+    x.stream.getTracks().forEach((t) => t.stop());
+    x.ctx.close().catch(() => {});
+    try { x.lock && x.lock.release(); } catch {}
+    $('live').classList.add('hidden'); $('form').classList.remove('hidden');
+    $('mute').textContent = 'Silenciar'; $('mute').className = 'ghost';
+    status(msg || 'Desconectado.');
+    return x;
+  }
+
+  $('leave').onclick = () => { const x = end('Desconectado.'); if (x) post('/bye?t=' + x.token, '').catch(() => {}); };
+  $('mute').onclick = () => {
+    if (!s) return;
+    s.muted = !s.muted;
+    $('mute').textContent = s.muted ? 'Silenciado · toca para cantar' : 'Silenciar';
+    $('mute').className = s.muted ? 'muted' : 'ghost';
+  };
+  window.addEventListener('pagehide', () => { if (s) navigator.sendBeacon?.('/bye?t=' + s.token); });
+})();
+</script>
+</body>
+</html>

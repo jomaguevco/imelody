@@ -33,13 +33,14 @@ export function useFriendVoice(onReading: (r: VoiceReading) => void, getReferenc
     setListening(false);
   }, []);
 
-  const start = useCallback(async () => {
+  /** `source`: la voz ya llega como flujo (un móvil con «Dyli Mic»); si no, se captura el sonido del PC. */
+  const start = useCallback(async (source?: MediaStream) => {
     stop();
     setError(null);
     try {
-      const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      const display = source ?? (await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }));
       // Solo interesa el sonido: la imagen de la pantalla se descarta al momento.
-      for (const t of display.getVideoTracks()) t.stop();
+      if (!source) for (const t of display.getVideoTracks()) t.stop();
       const audioTracks = display.getAudioTracks();
       if (!audioTracks.length) throw new Error('no-audio');
       const ctx = new AudioContext();
@@ -93,7 +94,7 @@ export function useFriendVoice(onReading: (r: VoiceReading) => void, getReferenc
         // Lo que quede de la canción tras restarla lo filtra el karaoke (aprende en los huecos).
         handler.current({ midi, level, refDb });
       };
-      live.current = { ctx, streams: [display], proc };
+      live.current = { ctx, streams: source ? [] : [display], proc };
       setListening(true);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

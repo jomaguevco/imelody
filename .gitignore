@@ -17,3 +17,5 @@ __pycache__/
 *.pyc
 # Configuración local de Claude Code (permisos de este equipo)
 .claude/
+
+apps/android/build/

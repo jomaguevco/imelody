@@ -61,6 +61,22 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
     status: () => ipcRenderer.invoke('publish:status'),
     setCancelled: (cancelled) => ipcRenderer.invoke('publish:set-cancelled', !!cancelled),
   },
+  // Micrófonos móviles («Dyli Mic»): la sala con código y el audio de cada móvil.
+  phonemic: {
+    open: () => ipcRenderer.invoke('phonemic:open'),
+    close: () => ipcRenderer.invoke('phonemic:close'),
+    status: () => ipcRenderer.invoke('phonemic:status'),
+    onPlayers: (fn) => {
+      const listener = (_e, players) => fn(players);
+      ipcRenderer.on('phonemic:players', listener);
+      return () => ipcRenderer.removeListener('phonemic:players', listener);
+    },
+    onAudio: (fn) => {
+      const listener = (_e, player, bytes) => fn(player, bytes);
+      ipcRenderer.on('phonemic:audio', listener);
+      return () => ipcRenderer.removeListener('phonemic:audio', listener);
+    },
+  },
   onGoto: (fn) => {
     const listener = (_e, tab) => fn(tab);
     ipcRenderer.on('app:goto', listener);

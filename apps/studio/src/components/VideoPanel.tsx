@@ -1033,6 +1033,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
               <div className="video-sing">
                 {stemNotes.vocals?.notes?.length ? (
                   <SingPractice
+                    title={open?.title ?? ""}
                     notes={stemNotes.vocals.notes as [number, number, number, number][]}
                     lyrics={lyrics.lyrics ? lyricsDataLines(lyrics.lyrics) : []}
                     getPosition={getPosition}

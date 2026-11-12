@@ -52,6 +52,11 @@ export interface LiveInputOptions {
    * sobre todo la voz. Para instrumentos va apagado: deformaría el sonido.
    */
   voice?: boolean;
+  /**
+   * Una voz que ya llega como flujo de audio (p. ej. un móvil por la wifi con «Dyli Mic»): se usa tal cual en vez
+   * de abrir el micrófono del PC. No se detiene al parar (es de quien la creó).
+   */
+  stream?: MediaStream;
 }
 
 export type LiveInputErrorKind = 'denied' | 'not-found' | 'busy' | 'unsupported' | 'unknown';
@@ -116,6 +121,8 @@ export class LiveInput {
   private loudest = 0;
   private energy = [0, 0];
   private recordGraph: { context: AudioContext; source: MediaStreamAudioSourceNode; channels: number } | null = null;
+  /** La voz llegó de fuera (`options.stream`): al parar no se apagan sus pistas. */
+  private external = false;
 
   /** Debe llamarse desde un gesto del usuario (clic), o el navegador lo bloquea. */
   async start(options: LiveInputOptions): Promise<{ sampleRate: number; channels: number; label: string }> {
@@ -125,8 +132,9 @@ export class LiveInput {
     }
     this.channel = options.channel ?? 'auto';
 
+    this.external = !!options.stream;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
+      this.stream = options.stream ?? await navigator.mediaDevices.getUserMedia({
         audio: {
           deviceId: options.deviceId ? { exact: options.deviceId } : undefined,
           echoCancellation: !!options.voice,
@@ -298,7 +306,7 @@ export class LiveInput {
     this.source?.disconnect();
     this.splitter?.disconnect();
     this.analysers.forEach((a) => a.disconnect());
-    this.stream?.getTracks().forEach((t) => t.stop());
+    if (!this.external) this.stream?.getTracks().forEach((t) => t.stop());
     void this.context?.close();
     this.context = null;
     this.stream = null;
