@@ -474,6 +474,10 @@ export function SingPractice({
     /* La fórmula de los juegos de ritmo: cada acierto se nota al momento, la racha sube de nivel con un aviso
        grande (10, 25, 50…) y con racha el escenario entero «entra en fiebre» (brilla, late y las estrellas
        corren más); al fallar se apaga. Así siempre hay una meta a un paso. */
+    /* La estela se suaviza AL GUARDAR cada punto (dos etapas de 50 ms, sin mirar al futuro) y luego ya no cambia:
+       antes se re-suavizaba entera en cada fotograma y el tramo junto a la bola cambiaba de forma sin parar
+       (se veía «ondular» muy rápido). Ahora cada punto, una vez pintado, se queda quieto. */
+    const trailFilt = new Map<string, { a: number; b: number } | null>();
     let fever = 0;
     let lastTier = 0;
     const banners: { text: string; born: number; sub: string }[] = [];
@@ -618,8 +622,18 @@ export function SingPractice({
         // La curva se suaviza igual, y el último tramo llega siempre hasta la bola.
         const tr = S.trail;
         const lastPt = tr[tr.length - 1];
-        const ty = v.hit && snote ? snote[2] : (v.y ?? 0);
-        if (active && playing && (!lastPt || pos - lastPt.time >= 0.02 || lastPt.hit !== v.hit || lastPt.voiced !== isVoiced)) tr.push({ time: pos, y: ty, hit: v.hit, voiced: isVoiced });
+        // Hacia la nota con el imán (suave, 0,4 s), no a saltos: al acertar, la estela se asienta sobre la barra.
+        const raw = v.y === null ? null : snote ? v.y + (snote[2] - v.y) * v.mag : v.y;
+        let F = trailFilt.get(S.key) ?? null;
+        if (raw === null || !active) F = null;
+        else if (!F) F = { a: raw, b: raw };
+        else {
+          const k = 1 - Math.exp(-dt / 0.05);
+          F.a += (raw - F.a) * k;
+          F.b += (F.a - F.b) * k;
+        }
+        trailFilt.set(S.key, F);
+        if (F && active && playing && (!lastPt || pos - lastPt.time >= 0.02)) tr.push({ time: pos, y: F.b, hit: v.hit, voiced: isVoiced });
         while (tr.length > 2 && tr[0]!.time < pos - PAST - 0.3) tr.shift();
       }
       if (active && playing && pos > songEnd + 1.5 && !summary) {
@@ -1003,26 +1017,16 @@ export function SingPractice({
         // Dos pasos (como el dibujo de una ola, no como una gráfica): 1) mediana de 5 puntos (100 ms), que borra
         // los picos sueltos (una lectura falsa, una consonante); 2) gaussiana ancha (σ ≈ 90 ms), que convierte
         // cada cambio en una onda redonda. Pegado a la bola el suavizado se va soltando para llegar justo a ella.
+        // Los puntos ya vienen suavizados y no cambian. Solo los últimos ~0,12 s se funden con la bola (según el
+        // tiempo, que avanza continuo: sin saltos), para que la estela salga de ella sin escalón.
         const n = P.length;
-        const med = P.map((p, k) => {
-          if (k < 2 || k > n - 3) return p.y;
-          const w5 = [P[k - 2]!.y, P[k - 1]!.y, p.y, P[k + 1]!.y, P[k + 2]!.y].sort((a, b) => a - b);
-          return w5[2]!;
-        });
-        const SIG = 4.5;
+        const ballY = P[n - 1]!.y;
         const Q = P.map((p, k) => {
-          if (k === 0 || k >= n - 1) return p;
-          let sy = 0;
-          let sw = 0;
-          for (let j = -9; j <= 9; j++) {
-            const kk = Math.max(0, Math.min(n - 1, k + j));
-            const w = Math.exp(-(j * j) / (2 * SIG * SIG));
-            sy += med[kk]! * w;
-            sw += w;
-          }
-          const near = Math.min(1, (n - 1 - k) / 10);
-          const soft = 1 - (1 - near) * (1 - near);
-          return { ...p, y: p.y + (sy / sw - p.y) * soft };
+          if (k >= n - 1) return p;
+          const age = pos - pts[k]!.time;
+          const w = Math.min(1, Math.max(0, age / 0.12));
+          const e = w * w * (3 - 2 * w);
+          return { ...p, y: ballY + (p.y - ballY) * e };
         });
         // La curva, más densa (4 puntos por tramo, Catmull-Rom): sobre ella se monta la cinta de neón.
         const R: { x: number; y: number }[] = [];
@@ -1098,7 +1102,7 @@ export function SingPractice({
       const by = yOf(v.y ?? (range.lo + range.hi) / 2);
       const singing = isVoiced && active;
       const hitNow = v.hit && singing;
-      const pulse = 1 + Math.sin(nowMs / 110) * (hitNow ? 0.12 : 0.05);
+      const pulse = 1 + Math.sin(nowMs / 420) * (hitNow ? 0.05 : 0.025);
       const r = (hitNow ? 9 : singing ? 7.5 : 6) * pulse;
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = singing ? 0.9 : 0.4;
@@ -1118,7 +1122,8 @@ export function SingPractice({
       /* sin shadowBlur: carísimo por fotograma */
       ctx.globalAlpha = 1;
       // Polvo de estrellas: chispas finas que se desprenden de la bola mientras cantas.
-      if (singing && playing) {
+      if (singing && playing && nowMs - ((v as unknown as { sparkAt?: number }).sparkAt ?? 0) > 45) {
+        (v as unknown as { sparkAt?: number }).sparkAt = nowMs;
         for (let k = 0; k < 1; k++) {
           particles.current.push({
             x: nowX - 2,
@@ -1134,9 +1139,9 @@ export function SingPractice({
       }
 
       // Mini explosiones mientras aciertas (dentro de la nota).
-      if (hitNow && nowMs - v.lastBurst > 140) {
+      if (hitNow && nowMs - v.lastBurst > 380) {
         v.lastBurst = nowMs;
-        butterfly(nowX, by, 6, 70 + Math.random() * 40);
+        butterfly(nowX, by, 5, 55 + Math.random() * 25);
       }
       }
 
