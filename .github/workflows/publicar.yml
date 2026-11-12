@@ -9,7 +9,12 @@ name: Publicar el 20 de noviembre
 on:
   schedule:
     - cron: '17 */6 * * *' # cada 6 horas (así, si un aviso falla, el siguiente lo hace)
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      probar:
+        description: 'Solo comprobar que la llave funciona (no publica nada)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,7 +23,17 @@ jobs:
   publicar:
     runs-on: ubuntu-latest
     steps:
+      - name: Comprobar la llave (sin publicar)
+        if: ${{ inputs.probar }}
+        env:
+          GH_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::error::El secreto PUBLICAR_TOKEN está vacío."; exit 1; fi
+          ADMIN=$(gh api "repos/$REPO" --jq .permissions.admin 2>&1) || { echo "::error::La llave no funciona: $ADMIN"; exit 1; }
+          if [ "$ADMIN" = "true" ]; then echo "Llave correcta: puede cambiar la visibilidad del repositorio."; else echo "::error::La llave no tiene permiso de administración (Administration: Read and write)."; exit 1; fi
       - name: Publicar si toca y no está cancelado
+        if: ${{ !inputs.probar }}
         env:
           GH_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
           CANCELADO: ${{ vars.CANCELAR_PUBLICACION }}
