@@ -24,6 +24,7 @@ app.on('before-quit', () => {
   quitting = true;
 });
 const { registerAssistant } = require('./assistant.cjs');
+const { registerPublishing } = require('./publishing.cjs');
 
 let mainWin = null;
 
@@ -269,6 +270,7 @@ app.whenReady().then(() => {
   registerScores();
   registerMedia();
   registerAssistant();
+  registerPublishing();
   createWindow();
   // Dyli puede abrir iMelody (o traerla delante) y llevarte a una sección.
   registerBuddy({

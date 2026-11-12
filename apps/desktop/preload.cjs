@@ -56,6 +56,11 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
     transcribe: (bytes) => ipcRenderer.invoke('assistant:transcribe', bytes),
     warmEar: () => ipcRenderer.invoke('assistant:warm-ear'),
   },
+  // Publicación automática de seguridad del repositorio (ver publishing.cjs).
+  publish: {
+    status: () => ipcRenderer.invoke('publish:status'),
+    setCancelled: (cancelled) => ipcRenderer.invoke('publish:set-cancelled', !!cancelled),
+  },
   onGoto: (fn) => {
     const listener = (_e, tab) => fn(tab);
     ipcRenderer.on('app:goto', listener);

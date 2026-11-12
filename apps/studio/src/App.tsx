@@ -9,6 +9,7 @@ import { TabsPanel } from './components/TabsPanel';
 import { Icon } from './icons';
 import { MascotCompanion } from './mascot/MascotCompanion';
 import { Splash } from './mascot/Splash';
+import { PublishCard } from './components/PublishCard';
 import { mascot } from './mascot/store';
 import { ScalePanel } from './components/ScalePanel';
 import { InstrumentPanel } from './components/InstrumentPanel';
@@ -328,6 +329,7 @@ export function App() {
               ))}
             </div>
           ))}
+          <PublishCard />
         </nav>
 
         <main className="workspace-main">
