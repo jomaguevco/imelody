@@ -128,6 +128,14 @@ export interface KaraokeBallOptions {
   firm?: number;
   /** Suavizado de la altura dentro de una nota (Hz; 0,8 por defecto: más bajo, menos vibrato). */
   minCutoff?: number;
+  /**
+   * Modo juego (como los juegos de cantar): cerca de la nota (± `deadzone` semitonos) la bola va EXACTA sobre la
+   * barra, sin enseñar cada pequeña desafinación; más allá, solo el exceso y aplastado (`squash`). 0 = apagado.
+   */
+  deadzone?: number;
+  squash?: number;
+  /** Mediana de las lecturas de los últimos `medianMs` ms: un pico suelto (una consonante, un quiebro) no mueve la bola. */
+  medianMs?: number;
 }
 
 export class KaraokeBall {
@@ -165,6 +173,8 @@ export class KaraokeBall {
   lastBurst = 0;
   /** La nota a la que estaba imantada (al cambiar de nota, el imán se suelta). */
   private lockNote: number | null = null;
+  /** Lecturas recientes (para la mediana). */
+  private hist: [number, number][] = [];
   /** ¿Se está oyendo la voz ahora? */
   voiced = false;
   /** ¿Acertaba el marcador en el último fotograma? */
@@ -183,6 +193,7 @@ export class KaraokeBall {
     this.mag = 0;
     this.lockNote = null;
     this.voiced = false;
+    this.hist = [];
     this.scoreHit = false;
   }
 
@@ -191,7 +202,15 @@ export class KaraokeBall {
     const isVoiced = u.nowMs - follow.last.at < VOICE_HOLD_MS && follow.last.midi !== null;
     this.voiced = isVoiced;
     if (isVoiced) {
-      const raw = follow.last.midi!;
+      let raw = follow.last.midi!;
+      const mMs = this.opts.medianMs ?? 0;
+      if (mMs > 0) {
+        const h = this.hist;
+        if (!h.length || h[h.length - 1]![0] !== follow.last.at) h.push([follow.last.at, raw]);
+        while (h.length > 1 && h[0]![0] < follow.last.at - mMs) h.shift();
+        const v = h.map((x) => x[1]).sort((a, b) => a - b);
+        raw = v[v.length >> 1]!;
+      }
       // «One Euro» dentro de una nota (sin temblor; el vibrato como una onda); al cambiar de nota se salta directo.
       if (this.filter.value !== null && Math.abs(raw - this.filter.value) > 1) this.filter.reset();
       this.pitch = this.filter.filter(raw, dt);
@@ -231,7 +250,12 @@ export class KaraokeBall {
     if (isVoiced && this.pitch !== null) {
       // El imán tira solo si tu voz ya está cerca de la nota: entero hasta medio semitono, nada a partir de 1,2.
       const near = !this.opts.nearGate ? 1 : u.noteMidi === null ? 0 : Math.max(0, Math.min(1, 1 - (Math.abs(this.pitch - u.noteMidi) - 0.5) / 0.7));
-      target = u.noteMidi !== null ? this.pitch + (u.noteMidi - this.pitch) * (this.opts.pull ?? 0.9) * this.mag * near : this.pitch;
+      const dz = this.opts.deadzone ?? 0;
+      if (dz > 0 && u.noteMidi !== null) {
+        const d = this.pitch - u.noteMidi;
+        const ad = Math.abs(d);
+        target = u.noteMidi + Math.sign(d) * Math.max(0, ad - dz) * (this.opts.squash ?? 0.6);
+      } else target = u.noteMidi !== null ? this.pitch + (u.noteMidi - this.pitch) * (this.opts.pull ?? 0.9) * this.mag * near : this.pitch;
     }
     else if (this.y !== null) target = this.motion.u;
     else target = u.restMidi;

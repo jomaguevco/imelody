@@ -106,7 +106,7 @@ function saveSession(L: SessionLog, notes: number): void {
   if (L.trace.length < 40) return;
   try {
     const prev = JSON.parse(localStorage.getItem(SESSIONS_KEY) ?? '[]') as unknown[];
-    const keep = [{ started: L.started, notes, gaps: L.gaps, trace: L.trace }, ...prev].slice(0, 2);
+    const keep = [{ started: L.started, notes, gaps: L.gaps, trace: L.trace }, ...prev].slice(0, 5);
     localStorage.setItem(SESSIONS_KEY, JSON.stringify(keep));
   } catch {
     /* sin almacenamiento o lleno: no pasa nada */
@@ -128,7 +128,10 @@ interface Singer {
   miss: string;
   voiced: boolean;
 }
-const newBall = (): BallState => new KaraokeBall();
+/* Modo juego: a menos de 1 semitono de la nota, la bola va sobre la barra (sin enseñar cada desafinación); más
+   lejos, solo el exceso, a la mitad; y la mediana de 120 ms quita los picos sueltos. Simulador (3 canciones):
+   erráticos 2/4/2 → 1/1/1, aceleración p95 −10 %, llegada a la nota +8 ms. */
+const newBall = (): BallState => new KaraokeBall({ deadzone: 1, squash: 0.5, medianMs: 120 });
 /** Colores del segundo cantante (tu amigo): oro y verde neón. */
 const NEON2_HIT = '#ffd84a';
 const NEON2_MISS = '#ff5ccd';
@@ -628,7 +631,7 @@ export function SingPractice({
         if (raw === null || !active) F = null;
         else if (!F) F = { a: raw, b: raw };
         else {
-          const k = 1 - Math.exp(-dt / 0.05);
+          const k = 1 - Math.exp(-dt / 0.07);
           F.a += (raw - F.a) * k;
           F.b += (F.a - F.b) * k;
         }
