@@ -255,6 +255,11 @@ export class KaraokeBall {
         const d = this.pitch - u.noteMidi;
         const ad = Math.abs(d);
         target = u.noteMidi + Math.sign(d) * Math.max(0, ad - dz) * (this.opts.squash ?? 0.6);
+      } else if (dz > 0) {
+        // Entre dos notas (sin barra): la bola se desliza con calma hacia la que viene y no sigue los adornos de
+        // la voz (antes dibujaba una «V» en cada hueco); solo un desvío grande la mueve, y poco.
+        const d = this.pitch - u.restMidi;
+        target = u.restMidi + Math.sign(d) * Math.max(0, Math.abs(d) - dz * 2) * (this.opts.squash ?? 0.6) * 0.5;
       } else target = u.noteMidi !== null ? this.pitch + (u.noteMidi - this.pitch) * (this.opts.pull ?? 0.9) * this.mag * near : this.pitch;
     }
     else if (this.y !== null) target = this.motion.u;

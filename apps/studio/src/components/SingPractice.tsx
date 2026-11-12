@@ -588,13 +588,16 @@ export function SingPractice({
         const snote = sni >= 0 ? line[sni]! : null;
         // Antes de mover la bola: ¿estaba sobre la barra? (así se rellena la nota acertada, como se ve).
         const onBar = !!snote && v.y !== null && Math.abs(v.y - snote[2]) < 1;
-        const next = snote ? null : line.find((n) => n[1] > sref);
+        // Notas de adorno muy cortas (< 0,2 s): la bola no baja/sube a por ellas (hacía una «V»); se desliza hacia la
+        // siguiente nota larga. Se siguen puntuando igual.
+        const longNote = snote && snote[1] - snote[0] >= 0.2 ? snote : null;
+        const next = longNote ? null : line.find((n) => n[0] > sref && n[1] - n[0] >= 0.2) ?? line.find((n) => n[1] > sref);
         v.update({
           nowMs,
           dt,
           follow: S.follow,
-          noteMidi: snote ? snote[2] : null,
-          restMidi: (snote ? snote[2] : next ? next[2] : (range.lo + range.hi) / 2) + (S.key === 'friend' ? -0.6 : 0),
+          noteMidi: longNote ? longNote[2] : null,
+          restMidi: (longNote ? longNote[2] : next ? next[2] : (range.lo + range.hi) / 2) + (S.key === 'friend' ? -0.6 : 0),
           scoring: active && playing,
           score: (pitch) => S.scorer.update(pos, pitch).hit,
         });
@@ -626,7 +629,7 @@ export function SingPractice({
         const tr = S.trail;
         const lastPt = tr[tr.length - 1];
         // Hacia la nota con el imán (suave, 0,4 s), no a saltos: al acertar, la estela se asienta sobre la barra.
-        const raw = v.y === null ? null : snote ? v.y + (snote[2] - v.y) * v.mag : v.y;
+        const raw = v.y === null ? null : longNote ? v.y + (longNote[2] - v.y) * v.mag : v.y;
         let F = trailFilt.get(S.key) ?? null;
         if (raw === null || !active) F = null;
         else if (!F) F = { a: raw, b: raw };
@@ -836,6 +839,8 @@ export function SingPractice({
             const segs = noteHits.current.get(i) ?? [];
             const cov = segs.reduce((a, [p, q]) => a + (q - p), 0) / Math.max(0.05, e - s);
             const g = cov >= 0.75 ? 300 : cov >= 0.5 ? 100 : cov >= 0.25 ? 50 : 0;
+            // Notas de adorno (< 0,2 s): suman si las aciertas, pero nunca rompen la racha.
+            if (g === 0 && e - s < 0.2) continue;
             const jx = Math.min(nowX0 - 8, xs(e));
             const jy = yOf(m) - barH;
             judges.current.push({ g, x: jx, y: jy, born: nowMs });
