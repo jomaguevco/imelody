@@ -1,0 +1,22 @@
+Muestras de instrumentos reales usadas por iMelody
+==================================================
+
+Piano (piano/)
+  Salamander Grand Piano V3 (Yamaha C5), de Alexander Holm.
+  Licencia: Creative Commons Attribution 3.0 — https://creativecommons.org/licenses/by/3.0/
+  Copia en MP3 de https://github.com/Tonejs/audio (salamander).
+
+Guitarras, bajo, violín, chelo, flauta y armonio
+  tonejs-instruments, de Nicholaus P. Brosowsky — https://github.com/nbrosowsky/tonejs-instruments
+  Licencia de las muestras: Creative Commons Attribution 3.0.
+  Grabaciones originales:
+    guitar-acoustic  University of Iowa Electronic Music Studios
+    guitar-electric  Karoryfer Samples
+    bass-electric    Karoryfer Samples
+    guitar-nylon     Freesound 11573 (quartertone, classicalguitar-multisampled)
+    cello            Freesound 12408 (flcellogrl, real-cello-notes)
+    harmonium        Freesound 330410 (donyaquick, harmonium-samples)
+    violin, flute    Versilian Studios VSCO 2 Community Edition
+
+Se incluye una muestra cada tercera menor aproximadamente; las notas
+intermedias se obtienen reafinando la muestra más cercana.

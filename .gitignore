@@ -1,0 +1,19 @@
+node_modules/
+dist/
+build/
+coverage/
+*.log
+.DS_Store
+.vite/
+*.tsbuildinfo
+.env
+.env.local
+
+# Lo que se genera al compilar o empaquetar (se rehace con npm run build / dist)
+apps/desktop/release/
+apps/desktop/renderer/
+# Python
+__pycache__/
+*.pyc
+# Configuración local de Claude Code (permisos de este equipo)
+.claude/

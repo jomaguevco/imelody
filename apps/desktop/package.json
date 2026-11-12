@@ -1,0 +1,69 @@
+{
+  "name": "@imelody/desktop",
+  "version": "0.2.0",
+  "private": true,
+  "description": "iMelody — estudio de composición musical (empaquetado de escritorio).",
+  "author": "iMelody",
+  "main": "main.cjs",
+  "scripts": {
+    "copy": "node copy.mjs",
+    "start": "node copy.mjs && electron .",
+    "dist": "node copy.mjs && electron-builder",
+    "dist:dir": "node copy.mjs && electron-builder --dir"
+  },
+  "devDependencies": {
+    "7zip-bin": "^5.2.0",
+    "electron": "31.7.7",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.imelody.studio",
+    "productName": "iMelody",
+    "electronVersion": "31.7.7",
+    "npmRebuild": false,
+    "asarUnpack": [
+      "tools/**/*"
+    ],
+    "buildDependenciesFromSource": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "buddy.cjs",
+      "assistant.cjs",
+      "tools.cjs",
+      "scores.cjs",
+      "media.cjs",
+      "lyricsOnline.cjs",
+      "tools/**/*",
+      "preload.cjs",
+      "renderer/**/*",
+      "assets/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "iMelody",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico"
+    }
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.8.0"
+  }
+}

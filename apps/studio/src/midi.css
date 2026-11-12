@@ -1,0 +1,131 @@
+/* Teclado MIDI: indicador de estado, leyenda de pads, acorde en vivo y controles. */
+
+.midi-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  background: var(--inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.midi-status:disabled { cursor: default; }
+.midi-status.on { color: var(--text); }
+.midi-status.compact { padding: 2px 8px; font-size: 12px; }
+.midi-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6b767d;
+  flex: none;
+}
+.midi-status.on .midi-dot { background: var(--accent-2); box-shadow: 0 0 6px rgba(154, 209, 75, 0.7); }
+.midi-status.warn .midi-dot { background: var(--warn); }
+.midi-tag {
+  font-size: 11px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: rgba(236, 233, 227, 0.18);
+  color: #f1eee9;
+}
+
+.midi-pads {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  max-width: 520px;
+}
+.midi-pad {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 8px;
+  background: var(--inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  transition: background 0.12s, border-color 0.12s;
+}
+.midi-pad.unused { opacity: 0.45; }
+.midi-pad.hit { border-color: var(--accent); background: rgba(236, 233, 227, 0.22); }
+.midi-pad-n { font-size: 11px; color: var(--muted); }
+.midi-pad-label { font-weight: 600; }
+
+.midi-live {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  min-height: 46px;
+  padding: 8px 12px;
+  margin: 10px 0;
+  background: var(--inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.midi-live-chord { font-size: 26px; font-weight: 700; color: #f1eee9; }
+.midi-live-chord.none { font-size: 15px; font-weight: 500; color: var(--muted); }
+.midi-live-sub { font-size: 13px; color: var(--muted); }
+
+.midi-prog {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0;
+}
+.midi-prog-chord {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px 6px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+.midi-prog-chord small { font-weight: 500; color: var(--muted); font-size: 11.5px; }
+.midi-prog-chord button {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+}
+.midi-prog-chord button:hover { color: var(--text); }
+
+.midi-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 4px;
+  margin-top: 8px;
+}
+.midi-ctl {
+  padding: 4px 6px;
+  background: var(--inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  color: var(--muted);
+}
+.midi-ctl.recent { border-color: var(--accent); }
+.midi-ctl-bar { height: 4px; margin-top: 4px; background: var(--border-soft); border-radius: 2px; overflow: hidden; }
+.midi-ctl-bar > span { display: block; height: 100%; background: var(--grad); }
+.midi-ctl-bar.bend > span { background: var(--accent-cyan); }
+
+.midi-rec-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--pink);
+  margin-right: 6px;
+  vertical-align: 0;
+}
+.midi-rec-dot.square { border-radius: 1px; background: currentColor; }

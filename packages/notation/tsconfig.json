@@ -1,0 +1,12 @@
+﻿{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    // OpenSheetMusicDisplay sube @types/vexflow 1.x a la raíz, que declara un módulo "vexflow"
+    // global y taparía los tipos de VexFlow 4: aquí no se cargan @types automáticamente.
+    "types": []
+  },
+  "include": ["src"],
+  "exclude": ["dist", "node_modules"]
+}

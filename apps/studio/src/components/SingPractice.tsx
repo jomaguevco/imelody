@@ -1,0 +1,1257 @@
+import { mascot } from '../mascot/store';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type LineNote,
+  type LyricLine,
+  type SingLevel,
+  type SingResult,
+  RATING_LABEL,
+  SING_LEVEL_LABEL,
+  SingScorer,
+  noteAt,
+  octaveRefs,
+  foldReading,
+  KaraokeBall,
+  VoiceFollower,
+  GapGate,
+  ratePhrase,
+  singTargets,
+  vocalLine,
+} from '@imelody/core';
+import { type VoiceReading, useVoiceInput } from '../useVoiceInput';
+import { useFriendVoice } from '../useFriendVoice';
+import { SmoothFill } from './SmoothBar';
+
+/** Segundos visibles antes y después del «ahora» (el «ahora» va a un tercio: se ve lo que viene). */
+const PAST = 2.2;
+const FUTURE = 4.8;
+/** Lo que tarda el micrófono en llegar (la referencia se mira un poco atrás). */
+const LATENCY = 0.12;
+
+const RATING_COLOR: Record<string, string> = { perfecto: '#ffffff', genial: '#a7e5d3', bien: '#bfe3ff', casi: '#e3dcef', fallo: '#ff8a9a' };
+const HIT = '#5eead4';
+const MISS = '#cfcad8';
+/** Colores del neón de la estela (#rrggbb: se les añade la transparencia al final). */
+// Neón de verdad (referencias del usuario: tubos saturados con núcleo blanco): tu voz en cian y, al acertar,
+// aguamarina.
+const NEON_HIT = '#2bffc6';
+const NEON_MISS = '#38d9ff';
+const BURST_COLORS = ['#ffffff', '#f3efe8', '#a7e5d3', '#a8c8e8', '#e3dcef'];
+
+interface Trail {
+  time: number;
+  /** Altura dibujada (en la octava de la canción), ya suavizada. */
+  y: number;
+  hit: boolean;
+  voiced: boolean;
+}
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  decay: number;
+  size: number;
+  color: string;
+}
+interface Ring {
+  x: number;
+  y: number;
+  age: number;
+  color: string;
+}
+interface Popup {
+  text: string;
+  color: string;
+  born: number;
+  /** Fila (0 tú, 1 tu amigo): para que no se pisen. */
+  row?: number;
+}
+
+/** Un brillo redondo pintado una vez: mucho más barato que `shadowBlur` en cada partícula. */
+function makeGlow(color: string): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.18, color);
+  grad.addColorStop(0.45, color + '66');
+  grad.addColorStop(1, color + '00');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  return c;
+}
+
+/** Lo que se guarda de una sesión de canto (en este equipo, sin audio) para revisar después qué pasó. */
+interface SessionLog {
+  started: string;
+  gaps: number[][];
+  /** Cada 50 ms: [pos, oído, bola, altura, nota, acierto, voz, lectura cruda, bloqueada, nivel dB]. */
+  trace: (number | null)[][];
+  lastAt: number;
+  lastRaw: number | null;
+  lastBlocked: boolean;
+  lastLevel: number;
+}
+const newSessionLog = (): SessionLog => ({ started: new Date().toISOString(), gaps: [], trace: [], lastAt: 0, lastRaw: null, lastBlocked: false, lastLevel: -100 });
+const SESSIONS_KEY = 'imelody.sing.sessions';
+/** Guarda las dos últimas sesiones (unos 100 KB cada una). */
+function saveSession(L: SessionLog, notes: number): void {
+  if (L.trace.length < 40) return;
+  try {
+    const prev = JSON.parse(localStorage.getItem(SESSIONS_KEY) ?? '[]') as unknown[];
+    const keep = [{ started: L.started, notes, gaps: L.gaps, trace: L.trace }, ...prev].slice(0, 2);
+    localStorage.setItem(SESSIONS_KEY, JSON.stringify(keep));
+  } catch {
+    /* sin almacenamiento o lleno: no pasa nada */
+  }
+}
+
+/** Estado de la bola de un cantante entre fotogramas (ver KaraokeBall en el núcleo). */
+type BallState = KaraokeBall;
+/** Un cantante en un fotograma: su bola, su voz, su puntuación y sus colores de neón. */
+interface Singer {
+  key: 'me' | 'friend';
+  ball: BallState;
+  follow: VoiceFollower;
+  scorer: SingScorer;
+  trail: Trail[];
+  rated: Set<number>;
+  latency: number;
+  hit: string;
+  miss: string;
+  voiced: boolean;
+}
+const newBall = (): BallState => new KaraokeBall();
+/** Colores del segundo cantante (tu amigo): oro y verde neón. */
+const NEON2_HIT = '#ffd84a';
+const NEON2_MISS = '#ff5ccd';
+/** Retraso típico de una llamada de Discord, ida y vuelta (s): tu amigo canta lo que oye tarde. */
+const FRIEND_LATENCY_DEFAULT = 0.35;
+/** Colores de los juicios estilo osu! (pastel): 300 cielo, 100 menta, 50 melocotón, fallo rosa fuerte. */
+const JUDGE_COLOR: Record<number, string> = { 300: '#bfe3ff', 100: '#a7e5d3', 50: '#e3dcef', 0: '#ff8a9a' };
+
+/**
+ * Práctica de canto como un karaoke: las notas de la canción pasan como barras sobre el vídeo
+ * (oscurecido), tu voz es una bola con estela que nunca se corta, y al acertar una nota la bola
+ * suelta pequeños fuegos artificiales y va rellenando la barra en dorado hasta completarla.
+ * La octava no cuenta, así que vale para cualquier voz.
+ *
+ * Fluidez: la posición del audio llega a saltos, así que se lleva un reloj propio a 60 fps que se
+ * corrige poco a poco. La voz pasa por tres filtros: mediana de lecturas, suavizado con zona muerta
+ * (el vibrato no la hace temblar) y un muelle amortiguado para dibujarla. Los silencios cortos no
+ * cuentan: la bola se queda donde estaba, atenuada, y la estela sigue unida.
+ */
+export function SingPractice({
+  notes,
+  lyrics,
+  getPosition,
+  getVideo,
+  playing,
+  onPlay,
+  onPause,
+  guide,
+  onGuide,
+  words,
+  voiced,
+  onSeek,
+  getSongStream,
+}: {
+  /** Lo que suena de la canción (para quitarlo del sonido del PC al cantar con un amigo por Discord). */
+  getSongStream?: () => MediaStream | null;
+  /** Llevar la canción a un segundo (para «Otra vez»). */
+  onSeek?: (t: number) => void;
+  notes: [number, number, number, number][];
+  lyrics: LyricLine[];
+  getPosition: () => number;
+  /** El vídeo, para dibujarlo de fondo. */
+  getVideo?: () => HTMLVideoElement | null;
+  playing: boolean;
+  onPlay: () => void;
+  onPause: () => void;
+  /** Volumen de la voz original (0 = karaoke puro). */
+  guide: number;
+  onGuide: (v: number) => void;
+  /** Palabras de la letra (con su momento) y cuándo suena la voz: dónde hay que cantar de verdad. */
+  words?: { start: number; end: number }[];
+  voiced?: ((t: number) => boolean) | null;
+}) {
+  const line: LineNote[] = useMemo(() => singTargets(vocalLine(notes), { words, voiced: voiced ?? undefined }), [notes, words, voiced]);
+  const [level, setLevel] = useState<SingLevel>('media');
+  const scorer = useMemo(() => new SingScorer(line, level, LATENCY), [line, level]);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const lyricsRef = useRef<HTMLDivElement>(null);
+  const trail = useRef<Trail[]>([]);
+  const particles = useRef<Particle[]>([]);
+  const rings = useRef<Ring[]>([]);
+  const popups = useRef<Popup[]>([]);
+  const rated = useRef(new Set<number>());
+  /** Tramos acertados de cada nota (s de la canción), para rellenarla y celebrarla al completarla. */
+  const noteHits = useRef(new Map<number, [number, number][]>());
+  const celebrated = useRef(new Set<number>());
+  const shownScore = useRef(0);
+  const clock = useRef({ pos: 0, at: 0 });
+  /** Tú: la bola de tu voz y cómo se sigue tu micro. */
+  const vs = useRef<BallState>(newBall());
+  /* Estilo osu!: notas ya juzgadas, juicios en pantalla, destellos, combo y energía. */
+  const judged = useRef(new Set<number>());
+  const judges = useRef<{ g: number; x: number; y: number; born: number }[]>([]);
+  const hitFx = useRef<{ x: number; y: number; born: number; color: string }[]>([]);
+  const osu = useRef({ combo: 0, best: 0, hp: 0.7, comboAt: 0, breakAt: 0, broken: 0 });
+  const meFollow = useRef(new VoiceFollower());
+  /** Registro de la sesión de canto (ver saveSession). */
+  const sessionLog = useRef(newSessionLog());
+  /* ---------- Cantar juntos: tu amigo por Discord (el sonido del PC) ---------- */
+  const [duet, setDuet] = useState(false);
+  const duetRef = useRef(duet);
+  duetRef.current = duet;
+  const [friendLatency, setFriendLatency] = useState(FRIEND_LATENCY_DEFAULT);
+  const friendScorer = useMemo(() => new SingScorer(line, level, friendLatency), [line, level, friendLatency]);
+  const friendVs = useRef<BallState>(newBall());
+  const friendFollow = useRef(new VoiceFollower());
+  const friendTrail = useRef<Trail[]>([]);
+  const friendRated = useRef(new Set<number>());
+  const [friendSummary, setFriendSummary] = useState<SingResult | null>(null);
+  const [friendHud, setFriendHud] = useState({ score: 0, combo: 0, accuracy: 0 });
+  const friendShown = useRef(0);
+  const friend = useFriendVoice((r) => feedVoice(friendFollow.current, friendGap.current, r, friendLatency), () => getSongStream?.() ?? null);
+  const [hud, setHud] = useState({ score: 0, combo: 0, accuracy: 0, pos: 0 });
+  const [summary, setSummary] = useState<SingResult | null>(null);
+  const [active, setActive] = useState(false);
+  // Cantando, Dyli casi se congela (el karaoke necesita todos los fotogramas).
+  useEffect(() => {
+    if (!active) return;
+    mascot.focus(true);
+    return () => mascot.focus(false);
+  }, [active]);
+  const [fullscreen, setFullscreen] = useState(false);
+  const songEnd = line.length ? line[line.length - 1]![1] : 0;
+
+  const range = useMemo(() => {
+    const ms = line.map((n) => n[2]).sort((a, b) => a - b);
+    if (!ms.length) return { lo: 55, hi: 72 };
+    const lo = ms[Math.floor(ms.length * 0.03)]! - 3;
+    const hi = ms[Math.floor(ms.length * 0.97)]! + 3;
+    return hi - lo < 12 ? { lo: lo - (12 - (hi - lo)) / 2, hi: hi + (12 - (hi - lo)) / 2 } : { lo, hi };
+  }, [line]);
+
+  /* ¿Voz o canción colada? Tu micro: primero por espectro (SongBleedGate, en useVoiceInput) y además por nivel,
+     aprendido en los huecos con un percentil bajo (0,2: si cantas en los huecos no lo aprende como canción).
+     Medido en la app: la voz original como micro, 0 lecturas tiradas; la canción colándose a todo volumen sola,
+     cada filtro por separado dejaba pasar ~20-34 %. */
+  const meGap = useRef(new GapGate(8, 500, -50, 0.2));
+  // Tu amigo: margen menor (su voz llega por Discord más baja) y percentil bajo (charla en los huecos).
+  const friendGap = useRef(new GapGate(6, 500, -50, 0.3));
+  const gateReading = (g: GapGate, r: VoiceReading, latency: number): VoiceReading => {
+    if (r.refDb === undefined) return r;
+    const p = clock.current.pos - latency;
+    // Hueco: ni una nota ahora ni a punto de empezar/acabar (con margen para quien entra un poco antes).
+    const inGap = noteAt(line, p) < 0 && noteAt(line, p + 0.4) < 0 && noteAt(line, p - 0.3) < 0;
+    const ok = g.pass(r.level, r.refDb, inGap);
+    return ok || r.midi === null ? r : { ...r, midi: null };
+  };
+  /** Lectura → ¿voz o canción colada? → a la octava de la canción → al seguidor de ese cantante. */
+  const feedVoice = (f: VoiceFollower, g: GapGate | null, r: VoiceReading, latency: number) => {
+    const gated = g ? gateReading(g, r, latency) : r;
+    if (f === meFollow.current) {
+      const L = sessionLog.current;
+      L.lastRaw = r.midi === null ? null : Math.round(r.midi * 100) / 100;
+      L.lastBlocked = !!r.blocked || (r.midi !== null && gated.midi === null);
+      L.lastLevel = r.level;
+    }
+    const t = clock.current.pos - latency;
+    let midi = gated.midi;
+    if (midi !== null) {
+      const refs = octaveRefs(line, t);
+      // La octava de lo que ya cantabas si sigue cerca de la nota que toca; si no, la de las notas cercanas.
+      midi = foldReading(midi, f.stable, refs);
+    }
+    const ni = noteAt(line, t);
+    f.feed({ midi }, performance.now(), ni >= 0 ? line[ni]![2] : null);
+  };
+  const voice = useVoiceInput((r) => feedVoice(meFollow.current, meGap.current, r, LATENCY), { getReference: () => getSongStream?.() ?? null });
+
+  const restart = () => {
+    sessionLog.current = newSessionLog();
+    scorer.reset();
+    meGap.current.reset();
+    friendGap.current.reset();
+    judged.current.clear();
+    judges.current = [];
+    hitFx.current = [];
+    osu.current = { combo: 0, best: 0, hp: 0.7, comboAt: 0, breakAt: 0, broken: 0 };
+    friendScorer.reset();
+    friendTrail.current = [];
+    friendRated.current.clear();
+    friendShown.current = 0;
+    setFriendSummary(null);
+    trail.current = [];
+    particles.current = [];
+    rings.current = [];
+    rated.current.clear();
+    noteHits.current.clear();
+    celebrated.current.clear();
+    popups.current = [];
+    shownScore.current = 0;
+    setSummary(null);
+  };
+  useEffect(restart, [scorer]);
+
+  const startSinging = async () => {
+    // «Otra vez» (o empezar ya pasado el final): la canción vuelve al principio. Antes seguía donde
+    // estaba, después de la última nota, y el resumen volvía a salir al instante.
+    const from = line.length ? Math.max(0, line[0]![0] - 3) : 0;
+    if (summary || getPosition() > songEnd - 1) {
+      onPause();
+      onSeek?.(from);
+      clock.current = { pos: from, at: performance.now() };
+    }
+    restart();
+    setActive(true);
+    await voice.start();
+    // Cantando juntos: el sonido del PC (donde llega tu amigo por Discord).
+    if (duet) await friend.start();
+    onPlay();
+  };
+  const stopSinging = () => {
+    saveSession(sessionLog.current, line.length);
+    setActive(false);
+    voice.stop();
+    friend.stop();
+    onPause();
+  };
+
+  useEffect(() => {
+    const onFs = () => setFullscreen(document.fullscreenElement === stageRef.current);
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void stageRef.current?.requestFullscreen?.();
+  };
+
+  useEffect(() => {
+    let raf = 0;
+    let lastHud = 0;
+    let lastFrame = performance.now();
+    const glow: Record<string, HTMLCanvasElement> = {};
+    const glowOf = (c: string) => (glow[c] ??= makeGlow(c));
+    /** Fondo de estrellas: posición (0-1) y profundidad (las cercanas brillan más y van más rápido). */
+    let bgCache: HTMLCanvasElement | null = null;
+    const gradCache = new Map<string, CanvasGradient>();
+    let gradW = 0;
+    /** Pantallas muy rápidas (>165 Hz): se dibuja un refresco sí y otro no (~115 fps estables). */
+    let skip = false;
+    let frameAvg = 16;
+    let lastLyrics = 0;
+    let lastRaf = performance.now();
+    let debugOn = false;
+    try {
+      debugOn = localStorage.getItem('imelody.debug') === '1';
+    } catch {
+      /* sin almacenamiento */
+    }
+    let wordsLine: Element | null = null;
+    let wordEls: { el: HTMLElement; s: number; e: number; last: number }[] = [];
+    let fontFamily = '';
+    const stars = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), z: 0.15 + Math.random() * 0.85 }));
+    /** Cuándo empezó la última nota (el láser y el horizonte destellan con ella). */
+    let beatFlash = 0;
+    let lastNi = -1;
+
+    /** Fuegos artificiales en forma de mariposa: cuatro lóbulos simétricos alrededor de la bola. */
+    const butterfly = (bx: number, by: number, n: number, power: number) => {
+      const turn = Math.random() * Math.PI;
+      for (let k = 0; k < n; k++) {
+        const th = (k / n) * Math.PI * 2 + turn;
+        const lobe = 0.35 + Math.abs(Math.sin(2 * th)) * 0.9;
+        const sp = power * lobe * (0.75 + Math.random() * 0.4);
+        particles.current.push({
+          x: bx,
+          y: by,
+          vx: Math.cos(th) * sp,
+          vy: Math.sin(th) * sp,
+          life: 1,
+          decay: 1.5 + Math.random() * 0.8,
+          size: 2 + Math.random() * 1.6,
+          color: BURST_COLORS[(k + Math.floor(turn * 3)) % BURST_COLORS.length]!,
+        });
+      }
+    };
+    /** Al completar una nota: una explosión grande con onda expansiva. */
+    const peony = (bx: number, by: number) => {
+      butterfly(bx, by, 26, 190);
+      for (let k = 0; k < 10; k++) {
+        const th = Math.random() * Math.PI * 2;
+        const sp = 40 + Math.random() * 60;
+        particles.current.push({ x: bx, y: by, vx: Math.cos(th) * sp, vy: Math.sin(th) * sp, life: 1, decay: 0.9, size: 1.6, color: '#fff3c4' });
+      }
+      rings.current.push({ x: bx, y: by, age: 0, color: '#f7f5f0' });
+    };
+
+    const draw = (nowMs: number) => {
+      raf = requestAnimationFrame(draw);
+      // En pantallas de más de 165 Hz se dibuja un refresco sí y otro no: el movimiento sigue igual de
+      // regular (~115 fps) y la tarjeta gráfica hace la mitad de trabajo (era lo que daba tirones).
+      const gap = nowMs - lastRaf;
+      lastRaf = nowMs;
+      if (gap > 0 && gap < 100) frameAvg = frameAvg * 0.95 + gap * 0.05;
+      if (frameAvg < 6) {
+        skip = !skip;
+        if (skip) return;
+      }
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrame) / 1000));
+      lastFrame = nowMs;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      // Resolución con tope (1,25×): en pantallas de alta densidad se pintaban el doble de píxeles por
+      // fotograma sin que se note la diferencia en un escenario que se mueve.
+      const dpr = Math.min(1.25, window.devicePixelRatio || 1);
+      const W = canvas.clientWidth;
+      const H = canvas.clientHeight;
+      if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+      }
+      // Sin transparencia (el fondo siempre se pinta entero) y «desincronizado»: menos trabajo de
+      // composición y menos retraso hasta la pantalla.
+      const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) as CanvasRenderingContext2D | null;
+      if (!ctx) return;
+      if (!fontFamily) fontFamily = getComputedStyle(canvas).fontFamily;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Reloj suave: avanza solo a 60 fps y se acerca poco a poco a la posición real del audio.
+      const actual = getPosition();
+      let pos: number;
+      if (!playing) pos = actual;
+      else {
+        const predicted = clock.current.pos + dt;
+        // La corrección depende del tiempo, no del número de fotogramas: con pantallas de 144-180 Hz,
+        // corregir un 6 % por fotograma era corregir muy a menudo y se notaban temblores.
+        pos = Math.abs(actual - predicted) > 0.35 ? actual : predicted + (actual - predicted) * (1 - Math.exp(-dt / 0.6));
+      }
+      // Rebobinar: la puntuación vuelve a empezar desde ahí.
+      if (pos < clock.current.pos - 1) restart();
+      const advanced = Math.max(0, pos - clock.current.pos);
+      clock.current = { pos, at: nowMs };
+
+      const top = 28;
+      const bottom = H - 118; // la letra va abajo, encima del lienzo
+      const pxPerSec = W / (PAST + FUTURE);
+      const x = (tt: number) => (tt - pos + PAST) * pxPerSec;
+      // Notas, rellenos y juicios van en el tiempo de la VOZ (lo que se puntúa, con el retraso del micro):
+      // así la barra que pasa bajo la bola es justo la que se está puntuando. Antes se dibujaban en el de
+      // la canción y, al cambiar de nota, la bola parecía estar en la siguiente mientras puntuaba la anterior.
+      const xs = (tt: number) => x(tt + LATENCY);
+      const yOf = (m: number) => bottom - ((m - range.lo) / (range.hi - range.lo)) * (bottom - top);
+      // --- Cada cantante: lectura → suavizado → acierto con histéresis → muelle ---
+      // Tú siempre; al cantar juntos, también tu amigo (con el retraso de la llamada).
+      const singers: Singer[] = [{ key: 'me', ball: vs.current, follow: meFollow.current, scorer, trail: trail.current, rated: rated.current, latency: LATENCY, hit: NEON_HIT, miss: NEON_MISS, voiced: false }];
+      if (duetRef.current) singers.push({ key: 'friend', ball: friendVs.current, follow: friendFollow.current, scorer: friendScorer, trail: friendTrail.current, rated: friendRated.current, latency: friendLatency, hit: NEON2_HIT, miss: NEON2_MISS, voiced: false });
+      for (const S of singers) {
+        const v = S.ball;
+        const sref = pos - S.latency;
+        const sni = noteAt(line, sref);
+        const snote = sni >= 0 ? line[sni]! : null;
+        // Antes de mover la bola: ¿estaba sobre la barra? (así se rellena la nota acertada, como se ve).
+        const onBar = !!snote && v.y !== null && Math.abs(v.y - snote[2]) < 1;
+        const next = snote ? null : line.find((n) => n[1] > sref);
+        v.update({
+          nowMs,
+          dt,
+          follow: S.follow,
+          noteMidi: snote ? snote[2] : null,
+          restMidi: (snote ? snote[2] : next ? next[2] : (range.lo + range.hi) / 2) + (S.key === 'friend' ? -0.6 : 0),
+          scoring: active && playing,
+          score: (pitch) => S.scorer.update(pos, pitch).hit,
+        });
+        const isVoiced = v.voiced;
+        S.voiced = isVoiced;
+        if (active && playing) {
+          // Rellenar la nota acertada (la acierte quien la acierte).
+          if (v.scoreHit && onBar && sni >= 0) {
+            const segs = noteHits.current.get(sni) ?? [];
+            const last = segs[segs.length - 1];
+            if (last && sref - last[1] < 0.15) last[1] = sref;
+            else segs.push([sref, sref]);
+            noteHits.current.set(sni, segs);
+          }
+          S.scorer.phraseList.forEach((ph, p) => {
+            if (S.rated.has(p) || sref < ph.end + 0.15) return;
+            S.rated.add(p);
+            const acc = S.scorer.phraseAccuracy(p);
+            if (acc === null) return;
+            const rating = ratePhrase(acc);
+            const who = singers.length > 1 ? (S.key === 'me' ? 'Tú: ' : 'Amigo: ') : '';
+            // Solo, las notas se juzgan una a una (estilo osu!); a dúo, además, cada frase con su nombre.
+            if (singers.length > 1) popups.current.push({ text: who + RATING_LABEL[rating], color: RATING_COLOR[rating]!, born: nowMs, row: S.key === 'friend' ? 1 : 0 });
+          });
+        }
+        // Un punto de la estela cada 25 ms (o al cambiar de estado), no uno por fotograma: a 230 fps
+        // la estela llegaba a ~500 puntos y la tarjeta gráfica tardaba hasta 40 ms en pintarla (traza).
+        // La curva se suaviza igual, y el último tramo llega siempre hasta la bola.
+        const tr = S.trail;
+        const lastPt = tr[tr.length - 1];
+        if (active && playing && (!lastPt || pos - lastPt.time >= 0.025 || lastPt.hit !== v.hit || lastPt.voiced !== isVoiced)) tr.push({ time: pos, y: v.y ?? 0, hit: v.hit, voiced: isVoiced });
+        while (tr.length > 2 && tr[0]!.time < pos - PAST - 0.3) tr.shift();
+      }
+      if (active && playing && pos > songEnd + 1.5 && !summary) {
+        setSummary(scorer.result());
+        saveSession(sessionLog.current, line.length);
+        if (duetRef.current) setFriendSummary(friendScorer.result());
+        setActive(false);
+        voice.stop();
+        friend.stop();
+        // La canción se para con el resumen (si no, sigue sonando el final por debajo).
+        onPause();
+      }
+      // Registro de la sesión (en este equipo, sin audio): tirones de imagen y, 20 veces por segundo, dónde
+      // estaba tu bola frente a la nota. Para poder ver qué pasó cuando algo «se ve raro» cantando de verdad.
+      if (active && playing) {
+        const L = sessionLog.current;
+        if (gap > 22 && gap < 2000 && L.gaps.length < 400) L.gaps.push([Math.round(pos * 100) / 100, Math.round(gap)]);
+        if (nowMs - L.lastAt >= 50 && L.trace.length < 12000) {
+          L.lastAt = nowMs;
+          const me = singers[0]!;
+          const r2 = (n: number | null | undefined) => (n === null || n === undefined ? null : Math.round(n * 100) / 100);
+          L.trace.push([r2(pos), r2(me.follow.last.midi), r2(me.ball.y), r2(me.ball.pitch), line[noteAt(line, pos - LATENCY)]?.[2] ?? null, me.ball.hit ? 1 : 0, me.voiced ? 1 : 0, L.lastRaw, L.lastBlocked ? 1 : 0, Math.round(L.lastLevel)]);
+        }
+      }
+      // Diagnóstico (solo con localStorage «imelody.debug» = 1): para medir desde fuera el retraso y si
+      // la bola se mueve sin voz. No hace nada en uso normal.
+      if (debugOn) {
+        (window as unknown as { __imelodySing?: unknown }).__imelodySing = singers.map((S) => ({
+          key: S.key,
+          y: S.ball.y,
+          pitch: S.ball.pitch,
+          voiced: S.voiced,
+          heard: S.follow.last.midi,
+          gap: noteAt(line, pos - S.latency) < 0,
+          target: line[noteAt(line, pos - S.latency)]?.[2] ?? null,
+          hit: S.ball.hit,
+          pos,
+          t: nowMs,
+        }));
+      }
+      // Para lo que sigue (la nota que suena, la letra): el reloj de tu voz.
+      const ref = pos - LATENCY;
+      const ni = noteAt(line, ref);
+      const v = vs.current;
+      const isVoiced = singers[0]!.voiced;
+      // --- Fondo: el vídeo, oscurecido, y unas ondas lentas ---
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#0c0a09';
+      ctx.fillRect(0, 0, W, H);
+      const video = getVideo?.();
+      if (video && video.readyState >= 2 && video.videoWidth) {
+        const scale = Math.max(W / video.videoWidth, H / video.videoHeight);
+        const vw = video.videoWidth * scale;
+        const vh = video.videoHeight * scale;
+        ctx.globalAlpha = 0.3;
+        ctx.drawImage(video, (W - vw) / 2, (H - vh) / 2, vw, vh);
+        ctx.globalAlpha = 1;
+      }
+      // Sombra y orbes pastel: se dibujan UNA vez (al cambiar el tamaño) en un lienzo aparte y aquí solo
+      // se copian. Antes eran cinco degradados a pantalla completa en cada fotograma.
+      if (!bgCache || bgCache.width !== canvas.width || bgCache.height !== canvas.height) {
+        bgCache = document.createElement('canvas');
+        bgCache.width = canvas.width;
+        bgCache.height = canvas.height;
+        const b = bgCache.getContext('2d')!;
+        b.scale(dpr, dpr);
+        const shade = b.createLinearGradient(0, 0, 0, H);
+        shade.addColorStop(0, 'rgba(12,10,9,0.6)');
+        shade.addColorStop(0.7, 'rgba(12,10,9,0.4)');
+        shade.addColorStop(1, 'rgba(12,10,9,0.92)');
+        b.fillStyle = shade;
+        b.fillRect(0, 0, W, H);
+        b.globalCompositeOperation = 'lighter';
+        for (const [cx, cy, rr, col] of [
+          [W * 0.18, H * 0.25, W * 0.42, 'rgba(244,197,168,0.10)'],
+          [W * 0.82, H * 0.3, W * 0.38, 'rgba(168,200,232,0.12)'],
+          [W * 0.7, H * 0.85, W * 0.42, 'rgba(167,229,211,0.10)'],
+          [W * 0.3, H * 0.8, W * 0.36, 'rgba(232,184,196,0.07)'],
+        ] as [number, number, number, string][]) {
+          const g = b.createRadialGradient(cx, cy, 0, cx, cy, rr);
+          g.addColorStop(0, col);
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          b.fillStyle = g;
+          b.fillRect(0, 0, W, H);
+        }
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(bgCache, 0, 0);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // Polvo de estrellas que pasa con la canción (pocas y baratas: un píxel cada una).
+      const t = nowMs / 1000;
+      const travel = advanced * (W / (PAST + FUTURE));
+      ctx.fillStyle = '#ffffff';
+      for (const s of stars) {
+        s.x -= (travel * s.z * 0.35) / W;
+        if (s.x < 0) {
+          s.x += 1;
+          s.y = Math.random();
+        }
+        ctx.globalAlpha = (0.1 + s.z * 0.45) * (0.6 + 0.4 * Math.sin(t * (1.5 + s.z * 3) + s.y * 40));
+        const r = 0.6 + s.z;
+        ctx.fillRect(s.x * W, s.y * H, r, r);
+      }
+      ctx.globalAlpha = 1;
+      // Guías de altura muy tenues.
+      for (let m = Math.ceil(range.lo); m <= range.hi; m++) {
+        if (m % 12 !== 0 && m % 12 !== 7) continue;
+        ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, yOf(m));
+        ctx.lineTo(W, yOf(m));
+        ctx.stroke();
+      }
+
+      // --- Notas de la canción, con lo acertado relleno en dorado ---
+      const barH = Math.max(12, Math.min(24, ((bottom - top) / (range.hi - range.lo)) * 0.85));
+      for (let i = 0; i < line.length; i++) {
+        const [s, e, m] = line[i]!;
+        if (e < pos - PAST - 0.5 || s > pos + FUTURE) continue;
+        const x0 = xs(s);
+        const x1 = xs(e);
+        const y = yOf(m);
+        const now = i === ni;
+        const past = e < ref;
+        const w = Math.max(6, x1 - x0 - 3);
+        // Cápsula de neón: cuerpo oscuro translúcido, borde de luz (violeta → rosa) y un brillo arriba.
+        // La que suena se enciende entera; las que vienen, a medio gas; las pasadas, casi apagadas.
+        const soon = !past && !now && s - pos < 1.2;
+        // Píldora de cristal (estilo ElevenLabs): relleno blanco translúcido y un filo pastel
+        // (lavanda → cielo). La que suena se aclara; las pasadas casi desaparecen.
+        // Colores lisos (sin degradados nuevos por nota y fotograma: menos trabajo y menos basura).
+        ctx.fillStyle = now ? 'rgba(200,214,232,0.42)' : past ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.07)';
+        roundRect(ctx, x0, y - barH / 2, w, barH, barH / 2);
+        ctx.fill();
+        ctx.strokeStyle = now ? '#e7eef7' : '#b9c8d8';
+        ctx.globalAlpha = past ? 0.2 : now ? 1 : soon ? 0.8 : 0.45;
+        ctx.lineWidth = now ? 2 : 1.2;
+        ctx.stroke();
+        // Reflejo de cristal en la parte de arriba.
+        if (!past && w > 14) {
+          ctx.globalAlpha = now ? 0.5 : 0.22;
+          ctx.fillStyle = '#ffffff';
+          roundRect(ctx, x0 + barH * 0.35, y - barH / 2 + 2.5, Math.max(2, w - barH * 0.7), Math.max(1.5, barH * 0.16), barH * 0.1);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        // Lo que ya acertaste de esta nota, en oro (cuando se completa, brilla entera).
+        const segs = noteHits.current.get(i);
+        if (segs?.length) {
+          const covered = segs.reduce((a, [p, q]) => a + (q - p), 0) / Math.max(0.05, e - s);
+          const done = celebrated.current.has(i);
+          ctx.save();
+          roundRect(ctx, x0, y - barH / 2, w, barH, barH / 2);
+          ctx.clip();
+          ctx.fillStyle = done ? '#ffffff' : 'rgba(243,239,232,0.9)';
+          if (done) ctx.fillRect(x0, y - barH / 2, w, barH);
+          else for (const [p, q] of segs) ctx.fillRect(xs(p), y - barH / 2, Math.max(2, xs(q) - xs(p) + 2), barH);
+          ctx.restore();
+          if (done || covered > 0.5) {
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalAlpha = done ? 0.55 : 0.3;
+            ctx.drawImage(glowOf('#f3efe8'), x0 - barH, y - barH * 1.5, w + barH * 2, barH * 3);
+            ctx.globalAlpha = 1;
+            ctx.globalCompositeOperation = 'source-over';
+          }
+          // Nota completada (acertada en buena parte): explosión grande al terminarla.
+          if (!done && (covered > 0.6 || (ref >= e && covered > 0.45))) {
+            celebrated.current.add(i);
+            peony(Math.min(x1, x(pos)), y);
+          }
+        }
+      }
+
+      // --- Estilo osu!: cada nota se juzga al terminar (300 / 100 / 50 / ✕) ---
+      {
+        const O = osu.current;
+        const nowX0 = x(pos);
+        const driftNow = advanced * pxPerSec;
+        if (active && playing) {
+          // La energía baja despacio sola y sube con cada acierto (como la barra de vida de osu!).
+          O.hp = Math.max(0, O.hp - dt * 0.012);
+          for (let i = 0; i < line.length; i++) {
+            const [s, e, m] = line[i]!;
+            if (s > ref) break;
+            if (judged.current.has(i) || ref < e + 0.05 || e < ref - 1.5) continue;
+            judged.current.add(i);
+            const segs = noteHits.current.get(i) ?? [];
+            const cov = segs.reduce((a, [p, q]) => a + (q - p), 0) / Math.max(0.05, e - s);
+            const g = cov >= 0.75 ? 300 : cov >= 0.5 ? 100 : cov >= 0.25 ? 50 : 0;
+            const jx = Math.min(nowX0 - 8, xs(e));
+            const jy = yOf(m) - barH;
+            judges.current.push({ g, x: jx, y: jy, born: nowMs });
+            if (g > 0) {
+              O.combo++;
+              O.best = Math.max(O.best, O.combo);
+              O.comboAt = nowMs;
+              O.hp = Math.min(1, O.hp + (g === 300 ? 0.07 : g === 100 ? 0.04 : 0.015));
+              hitFx.current.push({ x: jx, y: yOf(m), born: nowMs, color: JUDGE_COLOR[g]! });
+            } else {
+              if (O.combo >= 5) {
+                O.broken = O.combo;
+                O.breakAt = nowMs;
+              }
+              O.combo = 0;
+              O.hp = Math.max(0, O.hp - 0.08);
+            }
+          }
+        }
+        // Marcador de aproximación: un círculo que se cierra sobre la cabeza de la nota que viene
+        // (como el «approach circle» de osu!): cuando toca la nota, es que hay que cantar.
+        for (let i = Math.max(0, ni); i < line.length; i++) {
+          const [s, , m] = line[i]!;
+          const lead = s - ref;
+          if (lead < 0) continue;
+          if (lead > 0.6) break;
+          const k = lead / 0.6;
+          const cx = xs(s) + barH / 2;
+          const cy = yOf(m);
+          ctx.globalAlpha = (1 - k) * 0.85;
+          ctx.strokeStyle = '#f5f5f4';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, barH * (0.55 + k * 1.6), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+        // Destello al acertar: un anillo que se abre y se apaga en 0,3 s.
+        hitFx.current = hitFx.current.filter((f) => nowMs - f.born < 320);
+        for (const f of hitFx.current) {
+          const a = (nowMs - f.born) / 320;
+          f.x -= driftNow;
+          ctx.globalAlpha = (1 - a) * 0.9;
+          ctx.strokeStyle = f.color;
+          ctx.lineWidth = 3 * (1 - a) + 0.5;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, 8 + a * 38, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+        // Los números del juicio: aparecen de golpe un poco grandes, se asientan y se desvanecen;
+        // el fallo, una ✕ que tiembla.
+        judges.current = judges.current.filter((j) => nowMs - j.born < 800);
+        ctx.textAlign = 'center';
+        for (const j of judges.current) {
+          const a = (nowMs - j.born) / 800;
+          j.x -= driftNow;
+          const pop = a < 0.08 ? 0.6 + (a / 0.08) * 0.65 : a < 0.18 ? 1.25 - ((a - 0.08) / 0.1) * 0.25 : 1;
+          const shake = j.g === 0 ? Math.sin(a * 70) * 4 * (1 - a) : 0;
+          ctx.globalAlpha = a < 0.6 ? 1 : 1 - (a - 0.6) / 0.4;
+          ctx.fillStyle = JUDGE_COLOR[j.g]!;
+          /* sin shadowBlur: carísimo por fotograma */
+          ctx.font = `800 ${Math.round(22 * pop)}px ${fontFamily}`;
+          ctx.fillText(j.g === 0 ? '✕' : String(j.g), j.x + shake, j.y - a * 18);
+          /* sin shadowBlur: carísimo por fotograma */
+        }
+        ctx.globalAlpha = 1;
+        ctx.textAlign = 'left';
+        // Combo grande abajo a la izquierda: rebota con cada acierto; al romperse, cae en rojo.
+        if (O.combo > 1 || nowMs - O.breakAt < 500) {
+          const since = nowMs - O.comboAt;
+          const bounce = since < 140 ? 1 + 0.28 * (1 - since / 140) : 1;
+          ctx.save();
+          ctx.translate(18, bottom - 6);
+          if (O.combo > 1) {
+            ctx.scale(bounce, bounce);
+            ctx.fillStyle = '#f5f5f4';
+            /* sin shadowBlur: carísimo por fotograma */
+            ctx.font = `800 36px ${fontFamily}`;
+            ctx.fillText(`×${O.combo}`, 0, 0);
+          } else {
+            const b = (nowMs - O.breakAt) / 500;
+            ctx.globalAlpha = 1 - b;
+            ctx.fillStyle = '#ff8a9a';
+            ctx.font = `800 36px ${fontFamily}`;
+            ctx.fillText(`×${O.broken}`, 0, b * 24);
+          }
+          ctx.restore();
+          /* sin shadowBlur: carísimo por fotograma */
+          ctx.globalAlpha = 1;
+        }
+        // Barra de energía arriba, al centro.
+        if (active || O.hp !== 0.7) {
+          const bw = W * 0.3;
+          const bx = (W - bw) / 2;
+          ctx.fillStyle = 'rgba(255,255,255,0.08)';
+          roundRect(ctx, bx, 10, bw, 6, 3);
+          ctx.fill();
+          const hg = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+          hg.addColorStop(0, '#a7e5d3');
+          hg.addColorStop(1, '#a8c8e8');
+          ctx.fillStyle = O.hp < 0.25 ? '#ff8a9a' : hg;
+          roundRect(ctx, bx, 10, Math.max(6, bw * O.hp), 6, 3);
+          ctx.fill();
+        }
+      }
+
+      // El «ahora»: un láser vertical que destella cuando empieza cada nota.
+      if (ni !== lastNi) {
+        if (ni >= 0) beatFlash = nowMs;
+        lastNi = ni;
+      }
+      const flash = Math.max(0, 1 - (nowMs - beatFlash) / 260);
+      const nowX = x(pos);
+      const sweep = ctx.createLinearGradient(nowX - 60, 0, nowX + 2, 0);
+      sweep.addColorStop(0, 'rgba(255,255,255,0)');
+      sweep.addColorStop(1, `rgba(255,255,255,${0.04 + flash * 0.08})`);
+      ctx.fillStyle = sweep;
+      ctx.fillRect(nowX - 60, top - 10, 62, bottom - top + 20);
+      /* sin shadowBlur: carísimo por fotograma */
+      ctx.fillStyle = `rgba(255,255,255,${0.5 + flash * 0.4})`;
+      ctx.fillRect(nowX - 0.75, top - 10, 1.5 + flash, bottom - top + 20);
+      /* sin shadowBlur: carísimo por fotograma */
+      // Dos marcas en los extremos del láser.
+      ctx.fillStyle = '#e7e5e4';
+      for (const yy of [top - 10, bottom + 10]) {
+        ctx.beginPath();
+        ctx.moveTo(nowX - 6, yy);
+        ctx.lineTo(nowX + 6, yy);
+        ctx.lineTo(nowX, yy + (yy < H / 2 ? 7 : -7));
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // --- La estela: un tubo de neón continuo ---
+      // Antes se pintaba trozo a trozo con transparencia: los trozos se solapaban en las uniones y se
+      // veían «cuentas». Ahora cada tramo del mismo estado (acierto / fallo / silencio) es UN solo
+      // trazo, pintado en tres capas que se suman (halo ancho, brillo de color y núcleo blanco), y
+      // se desvanece hacia atrás con un degradado a lo largo del tiempo, no con alfas por trozo.
+      // Cada cantante con su estela y su bola (tú en cian y magenta; tu amigo en verde y oro).
+      for (const S of singers) {
+      const v = S.ball;
+      const isVoiced = S.voiced;
+      const pts = S.trail;
+      if (pts.length > 1) {
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const P = pts.map((p) => ({ x: x(p.time), y: yOf(p.y), hit: p.hit, voiced: p.voiced }));
+        // Último punto: la bola de ahora mismo, para que la estela llegue hasta ella sin hueco.
+        P.push({ x: nowX, y: yOf(v.y ?? (range.lo + range.hi) / 2), hit: v.hit, voiced: isVoiced });
+        const tail = x(pos - PAST);
+        // El degradado de desvanecido no cambia entre fotogramas (la estela siempre va del borde
+        // izquierdo a la bola): se crea una vez por color y se reutiliza (menos basura que recoger).
+        if (gradW !== W) {
+          gradCache.clear();
+          gradW = W;
+        }
+        const fadeOf = (color: string, alpha: number) => {
+          const key = `${color}|${alpha.toFixed(2)}`;
+          let g = gradCache.get(key);
+          if (!g) {
+            g = ctx.createLinearGradient(tail, 0, nowX, 0);
+            g.addColorStop(0, `${color}00`);
+            g.addColorStop(0.55, color + Math.round(alpha * 0.55 * 255).toString(16).padStart(2, '0'));
+            g.addColorStop(1, color + Math.round(alpha * 255).toString(16).padStart(2, '0'));
+            gradCache.set(key, g);
+          }
+          return g;
+        };
+        // Curva suavizada solo al dibujarla (la bola no se retrasa): cada punto, media ponderada con sus vecinos
+        // (±3 puntos, ~75 ms); los últimos puntos, pegados a la bola, sin tocar. Así un cambio brusco de nota se
+        // ve como una onda redonda, sin picos (lo que pidió el usuario: «menos puntiagudo», «curva notable»).
+        const n = P.length;
+        const Q = P.map((p, k) => {
+          if (k >= n - 3 || k === 0) return p;
+          let sy = 0;
+          let sw = 0;
+          for (let j = -3; j <= 3; j++) {
+            const q = P[Math.max(0, Math.min(n - 1, k + j))]!;
+            const w = Math.exp(-(j * j) / 4.5);
+            sy += q.y * w;
+            sw += w;
+          }
+          // Transición hacia la bola: menos suavizado cuanto más cerca de ella.
+          const near = Math.min(1, (n - 3 - k) / 4);
+          return { ...p, y: p.y + (sy / sw - p.y) * near };
+        });
+        // La curva, más densa (4 puntos por tramo, Catmull-Rom): sobre ella se monta la cinta de neón.
+        const R: { x: number; y: number }[] = [];
+        for (let k = 0; k < n - 1; k++) {
+          const p0 = Q[Math.max(0, k - 1)]!;
+          const p1 = Q[k]!;
+          const p2 = Q[k + 1]!;
+          const p3 = Q[Math.min(n - 1, k + 2)]!;
+          for (let s = 0; s < 4; s++) {
+            const t = s / 4;
+            const t2 = t * t;
+            const t3 = t2 * t;
+            const cr = (a: number, b: number, c: number, d: number) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+            R.push({ x: cr(p0.x, p1.x, p2.x, p3.x), y: cr(p0.y, p1.y, p2.y, p3.y) });
+          }
+        }
+        R.push({ x: Q[n - 1]!.x, y: Q[n - 1]!.y });
+        const m = R.length;
+        // Normales (perpendiculares a la curva) y el grosor: fino lejos de la bola, más grueso pegado a ella
+        // (lo que pidió el usuario), como un cometa.
+        const NX = new Float32Array(m);
+        const NY = new Float32Array(m);
+        const TH = new Float32Array(m);
+        for (let i = 0; i < m; i++) {
+          const a = R[Math.max(0, i - 1)]!;
+          const b = R[Math.min(m - 1, i + 1)]!;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const len = Math.hypot(dx, dy) || 1;
+          NX[i] = -dy / len;
+          NY[i] = dx / len;
+          const t = i / Math.max(1, m - 1);
+          TH[i] = 0.22 + 0.78 * Math.pow(t, 1.35);
+        }
+        /** Una cinta rellena de anchura variable (el canvas no varía el grosor de una línea a lo largo del trazo). */
+        const ribbon = (width: number) => {
+          ctx.beginPath();
+          for (let i = 0; i < m; i++) {
+            const h = (width * TH[i]!) / 2;
+            const px = R[i]!.x + NX[i]! * h;
+            const py = R[i]!.y + NY[i]! * h;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          // Punta redonda junto a la bola.
+          const e = m - 1;
+          const he = (width * TH[e]!) / 2;
+          ctx.arc(R[e]!.x, R[e]!.y, he, Math.atan2(NY[e]!, NX[e]!), Math.atan2(NY[e]!, NX[e]!) + Math.PI, true);
+          for (let i = m - 1; i >= 0; i--) {
+            const h = (width * TH[i]!) / 2;
+            ctx.lineTo(R[i]!.x - NX[i]! * h, R[i]!.y - NY[i]! * h);
+          }
+          ctx.closePath();
+          ctx.fill();
+        };
+        // Siempre el mismo neón (no cambia al acertar ni se apaga en silencio: el usuario lo quiere constante):
+        // dos resplandores sumados como luz, el tubo de color y un núcleo blanco.
+        const neon = S.miss;
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = fadeOf(neon, 0.12);
+        ribbon(26);
+        ctx.fillStyle = fadeOf(neon, 0.3);
+        ribbon(13);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = fadeOf(neon, 0.95);
+        ribbon(6.5);
+        ctx.fillStyle = fadeOf('#ffffff', 0.92);
+        ribbon(2.4);
+        ctx.globalAlpha = 1;
+      }
+
+      // --- La bola: siempre visible ---
+      const by = yOf(v.y ?? (range.lo + range.hi) / 2);
+      const singing = isVoiced && active;
+      const hitNow = v.hit && singing;
+      const pulse = 1 + Math.sin(nowMs / 110) * (hitNow ? 0.12 : 0.05);
+      const r = (hitNow ? 9 : singing ? 7.5 : 6) * pulse;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = singing ? 0.9 : 0.4;
+      const gs = r * (hitNow ? 6 : 4.5);
+      ctx.drawImage(glowOf(hitNow ? S.hit : singing ? S.miss : '#e7e5e4'), nowX - gs / 2, by - gs / 2, gs, gs);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = singing ? 1 : 0.55;
+      // Bola de neón: núcleo blanco con un aro del color de la estela.
+      /* sin shadowBlur: carísimo por fotograma */
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(nowX, by, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = hitNow ? S.hit : singing ? S.miss : '#d6d3d1';
+      ctx.stroke();
+      /* sin shadowBlur: carísimo por fotograma */
+      ctx.globalAlpha = 1;
+      // Polvo de estrellas: chispas finas que se desprenden de la bola mientras cantas.
+      if (singing && playing) {
+        for (let k = 0; k < 1; k++) {
+          particles.current.push({
+            x: nowX - 2,
+            y: by + (Math.random() - 0.5) * r * 1.6,
+            vx: -30 - Math.random() * 40,
+            vy: (Math.random() - 0.5) * 30 - 30,
+            life: 0.8,
+            decay: 1.6 + Math.random(),
+            size: 0.8 + Math.random() * 1.2,
+            color: hitNow ? (Math.random() < 0.5 ? S.hit : '#f5fffb') : Math.random() < 0.5 ? S.miss : '#fff4ec',
+          });
+        }
+      }
+
+      // Mini explosiones mientras aciertas (dentro de la nota).
+      if (hitNow && nowMs - v.lastBurst > 140) {
+        v.lastBurst = nowMs;
+        butterfly(nowX, by, 6, 70 + Math.random() * 40);
+      }
+      }
+
+      // --- Partículas: se van con la canción hacia la izquierda, con algo de gravedad ---
+      const drift = advanced * pxPerSec;
+      ctx.globalCompositeOperation = 'lighter';
+      const alive: Particle[] = [];
+      for (const p of particles.current) {
+        p.life -= dt * p.decay;
+        if (p.life <= 0) continue;
+        alive.push(p);
+        p.vx *= Math.exp(-dt * 2.6);
+        p.vy = p.vy * Math.exp(-dt * 2.6) + 60 * dt;
+        const ox = p.x;
+        const oy = p.y;
+        p.x += p.vx * dt - drift;
+        p.y += p.vy * dt;
+        const a = p.life * p.life;
+        // Un trazo corto en la dirección del movimiento: parece una chispa, no un punto.
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = p.size * 0.8;
+        ctx.beginPath();
+        ctx.moveTo(ox - (p.x - ox) * 2, oy - (p.y - oy) * 2);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        const gsz = p.size * 5 * (0.6 + p.life * 0.4);
+        ctx.drawImage(glowOf(p.color), p.x - gsz / 2, p.y - gsz / 2, gsz, gsz);
+      }
+      particles.current = alive.length > 220 ? alive.slice(-220) : alive;
+      rings.current = rings.current.filter((g) => g.age < 0.6);
+      for (const g of rings.current) {
+        g.age += dt;
+        g.x -= drift;
+        const k = g.age / 0.6;
+        ctx.globalAlpha = (1 - k) * 0.8;
+        ctx.strokeStyle = g.color;
+        ctx.lineWidth = 3 * (1 - k) + 0.5;
+        ctx.beginPath();
+        ctx.arc(g.x, g.y, 6 + k * 46, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+
+      // La nota de cada frase, flotando.
+      popups.current = popups.current.filter((p) => nowMs - p.born < 1500);
+      for (const p of popups.current) {
+        const age = (nowMs - p.born) / 1500;
+        const pop = age < 0.15 ? 0.7 + (age / 0.15) * 0.3 : 1;
+        ctx.globalAlpha = 1 - age * age;
+        ctx.fillStyle = p.color;
+        ctx.font = `700 ${Math.round(34 * pop)}px ${fontFamily}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(p.text, W * 0.62, top + 60 + (p.row ?? 0) * 44 - age * 30);
+      }
+      ctx.globalAlpha = 1;
+      ctx.textAlign = 'left';
+
+      // La letra se rellena en cada fotograma (sin esperar a React): avanza tan suave como la bola.
+      // La letra, 30 veces por segundo (sobra para el ojo; cada cambio obliga a repintar el texto).
+      const lyr = nowMs - lastLyrics > 33 ? lyricsRef.current : null;
+      if (lyr) {
+        lastLyrics = nowMs;
+        // Las palabras de la línea se buscan solo cuando cambia la línea, y cada una se toca solo si su
+        // relleno cambió de verdad (cada cambio de estilo obliga a repintar el texto).
+        const line0 = lyr.firstElementChild;
+        if (line0 !== wordsLine) {
+          wordsLine = line0;
+          wordEls = Array.from(lyr.querySelectorAll<HTMLElement>('.sing-word')).map((el) => ({ el, s: Number(el.dataset.s), e: Number(el.dataset.e), last: -1 }));
+        }
+        for (const w of wordEls) {
+          const f = Math.round(Math.max(0, Math.min(1, (pos - w.s) / Math.max(0.05, w.e - w.s))) * 200) / 2;
+          if (f !== w.last) {
+            w.last = f;
+            w.el.style.setProperty('--fill', `${f}%`);
+          }
+        }
+      }
+
+      if (nowMs - lastHud > 100) {
+        lastHud = nowMs;
+        const res = scorer.result();
+        shownScore.current += (res.score - shownScore.current) * 0.4;
+        setHud({ score: Math.round(shownScore.current), combo: scorer.combo, accuracy: res.accuracy, pos });
+        if (duetRef.current) {
+          const fr = friendScorer.result();
+          friendShown.current += (fr.score - friendShown.current) * 0.4;
+          setFriendHud({ score: Math.round(friendShown.current), combo: friendScorer.combo, accuracy: fr.accuracy });
+        }
+      }
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scorer, friendScorer, friendLatency, active, playing, line, range, getPosition, getVideo, summary]);
+
+  // Letra: la línea de ahora (rellenándose) y la siguiente.
+  const pos = hud.pos;
+  const li = lyrics.findIndex((l) => pos < l.end + 0.4);
+  const current = li >= 0 && pos >= lyrics[li]!.start - 1.2 ? lyrics[li]! : null;
+  const upcoming = li >= 0 ? lyrics[current ? li + 1 : li] ?? null : null;
+
+  if (!line.length) return <p className="muted">Todavía no hay melodía de la voz para cantar (la red la está escuchando).</p>;
+
+  return (
+    <div className="sing">
+      <div className={`sing-stage ${fullscreen ? 'fs' : ''}`} ref={stageRef}>
+        <canvas ref={canvasRef} className="sing-canvas" />
+        <div className="sing-hud">
+          <span className="sing-score">{hud.score.toLocaleString('es')}</span>
+          <span className={`sing-combo ${hud.combo >= 5 ? 'hot' : ''}`}>{hud.combo > 1 ? `×${hud.combo} seguidas` : ' '}</span>
+          <span className="sing-acc">{Math.round(hud.accuracy * 100)} % afinado</span>
+        </div>
+        {duet && (
+          <div className="sing-hud sing-hud-friend">
+            <span className="sing-who">Tu amigo</span>
+            <span className="sing-score">{friendHud.score.toLocaleString('es')}</span>
+            <span className={`sing-combo ${friendHud.combo >= 5 ? 'hot' : ''}`}>{friendHud.combo > 1 ? `×${friendHud.combo} seguidas` : ' '}</span>
+            <span className="sing-acc">{Math.round(friendHud.accuracy * 100)} % afinado</span>
+          </div>
+        )}
+        <button className="sing-fs" onClick={toggleFullscreen} title={fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'} aria-label="Pantalla completa">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" d={fullscreen ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
+        </button>
+        {active && (
+          <div className="sing-stage-controls">
+            <button onClick={() => (playing ? onPause() : onPlay())} title={playing ? 'Pausa' : 'Seguir'} aria-label={playing ? 'Pausa' : 'Seguir'}>
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden>
+                {playing ? <path fill="currentColor" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /> : <path fill="currentColor" d="M8 5v14l11-7z" />}
+              </svg>
+            </button>
+            <button onClick={stopSinging} title="Terminar de cantar" aria-label="Terminar">
+              <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden><rect x="5" y="5" width="14" height="14" rx="1.5" fill="currentColor" /></svg>
+            </button>
+          </div>
+        )}
+        <div className="sing-lyrics" ref={lyricsRef}>
+          {current ? (
+            <div className="sing-line" key={current.start}>
+              {current.words.map((w, k) => (
+                <span key={k} className="sing-word" data-s={w.start} data-e={w.end}>{w.word} </span>
+              ))}
+            </div>
+          ) : (
+            <div className="sing-line sing-idle">{lyrics.length ? '' : 'La letra aparecerá aquí en cuanto esté lista'}</div>
+          )}
+          {upcoming && <div className="sing-next">{upcoming.words.map((w) => w.word).join(' ')}</div>}
+        </div>
+        {!active && !summary && (
+          <button className="sing-start" onClick={() => void startSinging()}>
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden><path fill="currentColor" d="M12 14a3.5 3.5 0 0 0 3.5-3.5v-5a3.5 3.5 0 1 0-7 0v5A3.5 3.5 0 0 0 12 14Zm6-3.5a6 6 0 0 1-12 0H4.3a7.7 7.7 0 0 0 6.85 7.65V21h1.7v-2.85a7.7 7.7 0 0 0 6.85-7.65H18Z" /></svg>
+            Empezar a cantar
+          </button>
+        )}
+        {summary && (
+          <div className="sing-summary">
+            {friendSummary && (
+              <div className="sing-versus">
+                {summary.score === friendSummary.score ? '¡Empate!' : summary.score > friendSummary.score ? '¡Ganaste tú!' : '¡Ganó tu amigo!'}
+                <span className="muted"> · tú {summary.score.toLocaleString('es')} · tu amigo {friendSummary.score.toLocaleString('es')} ({Math.round(friendSummary.accuracy * 100)} % afinado, {'★'.repeat(friendSummary.stars)})</span>
+              </div>
+            )}
+            <div className="sing-stars">{'★'.repeat(summary.stars)}<span>{'★'.repeat(5 - summary.stars)}</span></div>
+            <div className="sing-total">{summary.score.toLocaleString('es')} puntos</div>
+            <div className="muted">{Math.round(summary.accuracy * 100)} % afinado · mejor racha: {summary.bestCombo} notas</div>
+            <div className="sing-ratings">
+              {(['perfecto', 'genial', 'bien', 'casi', 'fallo'] as const).map((r) => {
+                const n = summary.phrases.filter((p) => p.rating === r).length;
+                return n ? <span key={r} style={{ color: RATING_COLOR[r] }}>{RATING_LABEL[r]} ×{n}</span> : null;
+              })}
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <button className="btn" onClick={() => void startSinging()}>Otra vez</button>
+              <button className="btn ghost" onClick={() => setSummary(null)}>Cerrar</button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="sing-controls">
+        <div className="seg seg-small" role="group" aria-label="Dificultad">
+          {(Object.keys(SING_LEVEL_LABEL) as SingLevel[]).map((l) => (
+            <button key={l} className={level === l ? 'active' : ''} onClick={() => setLevel(l)} title={l === 'facil' ? 'Margen de un semitono' : l === 'media' ? 'Margen de 60 cents' : 'Margen de 35 cents'}>{SING_LEVEL_LABEL[l]}</button>
+          ))}
+        </div>
+        <div className="seg seg-small" role="group" aria-label="Voz original">
+          {[
+            [0, 'Sin voz'],
+            [0.25, 'Voz de guía'],
+            [1, 'Con voz'],
+          ].map(([v, label]) => (
+            <button key={label} className={Math.abs(guide - (v as number)) < 0.01 ? 'active' : ''} onClick={() => onGuide(v as number)}>{label}</button>
+          ))}
+        </div>
+        <label className="sing-duet" title="Tu amigo canta por Discord (o cualquier llamada): la app escucha el sonido del PC, le quita la canción y le da su propia bola y puntuación">
+          <input type="checkbox" checked={duet} onChange={(e) => setDuet(e.target.checked)} disabled={active} /> Cantar juntos (Discord)
+        </label>
+        {duet && (
+          <label className="muted sing-duet-lag" title="Lo que tarda la llamada: tu amigo canta lo que oye con retraso. Si sus notas siempre salen tarde, súbelo.">
+            Retraso de la llamada
+            <input type="range" min={0} max={0.8} step={0.05} value={friendLatency} onChange={(e) => setFriendLatency(Number(e.target.value))} />
+            {Math.round(friendLatency * 1000)} ms
+          </label>
+        )}
+        <div className="spacer" />
+        <details className="sing-mic">
+          <summary>Micrófono: {voice.channel === 1 ? 'entrada 2' : voice.channel === 'auto' ? 'la que suene' : 'entrada 1'}</summary>
+          <div className="sing-mic-body">
+            <label className="muted">
+              Interfaz{' '}
+              <select value={voice.deviceLabel} onChange={(e) => voice.setDevice(e.target.value)} disabled={active}>
+                <option value="">La predeterminada</option>
+                {voice.devices.map((d) => <option key={d.id} value={d.label}>{d.label}</option>)}
+              </select>
+            </label>
+            <label className="muted">
+              Entrada{' '}
+              <select value={String(voice.channel)} onChange={(e) => voice.setChannel(e.target.value === 'auto' ? 'auto' : (Number(e.target.value) as 0 | 1))} disabled={active}>
+                <option value="0">Entrada 1</option>
+                <option value="1">Entrada 2</option>
+                <option value="auto">La que suene</option>
+              </select>
+            </label>
+            <label className="muted" title="Resta del micro lo que suena por los altavoces: se oye sobre todo tu voz">
+              <input type="checkbox" checked={voice.echo} onChange={(e) => voice.setEcho(e.target.checked)} disabled={active} /> Quitar la música del micro
+            </label>
+            <span className="muted" style={{ fontSize: 12 }}>
+              {voice.echo
+                ? 'Con esto activado, Windows junta las dos entradas de la interfaz: baja la ganancia de la entrada 2 si tienes algo conectado.'
+                : 'Sin cancelación, mejor con auriculares: si la canción sale por los altavoces, el micro la oye.'}
+            </span>
+          </div>
+        </details>
+      </div>
+      {voice.error && <p className="notice-warn">{voice.error}</p>}
+      {duet && friend.error && <p className="notice-warn">{friend.error}</p>}
+      {duet && friend.listening && (
+        <div className="sing-duet-meter" title="Lo que llega del sonido del PC (tu amigo), ya sin la canción">
+          <span className="muted">Sonido del PC (tu amigo)</span>
+          <span className="piano-fall-meter on"><SmoothFill value={(friend.cancel.levelDb + 60) / 60} /></span>
+          <span className="muted" style={{ fontSize: 12 }}>{friend.cancel.levelDb > -50 ? 'llega sonido' : 'no llega nada: en Discord, Ajustes de voz → Dispositivo de salida «Predeterminado»'}</span>
+        </div>
+      )}
+      {duet && (
+        <p className="muted sing-duet-help">
+          {friend.listening
+            ? friend.cancel.confidence > 0.3
+              ? `Escuchando a tu amigo: se quita la canción del sonido del PC (llega con ${friend.cancel.delayMs} ms de retraso).`
+              : 'Escuchando a tu amigo por el sonido del PC.'
+            : 'Al empezar, la app escucha el sonido del PC (donde llega tu amigo por Discord) y le quita la canción.'}{' '}
+          Para que cada voz vaya a su bola: <strong>tú y tu amigo con auriculares</strong> (si no, tu micro oye a tu amigo y el suyo manda la canción con retraso).
+        </p>
+      )}
+    </div>
+  );
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
