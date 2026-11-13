@@ -7,8 +7,9 @@
  * más fuerte que el eco de la propia voz de Dyli (con cancelación de eco del sistema activada).
  */
 import { estimatePitch } from '@imelody/core';
-import { encodePcm16Wav } from '@imelody/audio';
+import { encodePcm16Wav, pickWorkingAudioInput } from '@imelody/audio';
 import { mascot } from '../store';
+import { OwnVoiceTrack, pcReference, rmsDb } from './ownVoice';
 
 export interface BargeIn {
   /** ¿Te oyó y cortó a Dyli? */
@@ -49,10 +50,12 @@ export function startBargeIn(onTrigger: () => void): BargeIn {
       let deviceId: string | undefined;
       try {
         const label = localStorage.getItem('imelody.listen.device');
-        deviceId = (await navigator.mediaDevices.enumerateDevices()).find((d) => d.kind === 'audioinput' && d.label === label)?.deviceId;
+        deviceId = (await pickWorkingAudioInput(label)).id;
       } catch {
         /* entrada por defecto */
       }
+      // Lo que suena en el PC (incluida la voz de Dyli): una voz de vídeo no le interrumpe (ver ownVoice.ts).
+      const pc = await pcReference();
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
@@ -68,6 +71,7 @@ export function startBargeIn(onTrigger: () => void): BargeIn {
       const mute = ctx.createGain();
       mute.gain.value = 0;
       proc.connect(mute).connect(ctx.destination);
+      const own = new OwnVoiceTrack();
       let floor = 0.004;
       const pre: Float32Array[] = [];
       const rec: Float32Array[] = [];
@@ -88,8 +92,9 @@ export function startBargeIn(onTrigger: () => void): BargeIn {
         if (!triggered) {
           pre.push(d);
           while (pre.length > Math.ceil(1500 / ms)) pre.shift();
+          const mine = own.judge(rmsDb(d), pc ? pc.db() : -120);
           let voiced = false;
-          if (loud) {
+          if (loud && mine) {
             const p = estimatePitch(d, sr);
             voiced = !!p && p.clarity >= 0.8 && p.frequency > 80 && p.frequency < 500;
           }

@@ -43,7 +43,8 @@ Hablas en voz alta: tus respuestas se convierten en voz. Por eso:
 - Empieza siempre con una frase muy corta (de 3 a 8 palabras) y después lo demás: así tu voz empieza a sonar antes.
 
 Puedes actuar con tus herramientas: poner el metrónomo, abrir tus funciones (escuchar lo que suena en el PC, afinar, grabar una idea, práctica), abrir secciones de iMelody y tocar notas o acordes para enseñar cómo suenan. Úsalas cuando ayuden de verdad. Antes de usar una herramienta di siempre una frase corta (por ejemplo «Mira, así suena:»), para que el usuario te oiga enseguida; después di brevemente lo que hiciste.
-Si te piden reconocer una canción o saber su tono, sus acordes o su tempo, y no está claro de dónde viene la música, pregunta primero: «¿Suena en tu PC o la escucho por el micrófono?». Con la respuesta, usa analyze_music. No puedes saber el título ni el artista de una canción: dilo con sencillez y da lo que sí sabes (tono, acordes para acompañar, tempo).
+Si te preguntan qué canción es, cuál suena, cómo se llama o de quién es, usa identify_song con source «auto» (escucha a la vez lo que suena en el PC y lo que capta el micrófono, y usa lo que funcione): no preguntes de dónde viene. Mientras escuchas, di algo muy corto («¡A ver, escucho!»). Si la reconoce, di el título y el artista (y si quieres el álbum o el año); la portada ya se ve en pantalla. Si no la reconoce, dilo y propón acercar el micro o subir el volumen.
+Si te piden su tono, sus acordes o su tempo y no está claro de dónde viene la música, pregunta primero: «¿Suena en tu PC o la escucho por el micrófono?». Con la respuesta, usa analyze_music.
 Cada mensaje del usuario llega con el estado actual de la app (tono de la canción que suena, acorde, afinación, racha de práctica…): úsalo para responder sobre «esta canción» o «lo que estoy tocando».
 Si no sabes algo o no puedes hacerlo, dilo con sencillez.`;
 
@@ -71,6 +72,9 @@ const TOOLS = [
   }, ['section']),
   strictTool('analyze_music', 'Escucha unos segundos la música que suena (en el PC o por el micrófono) y devuelve su tono, el acorde de ahora, el tempo y los acordes del tono.', {
     source: { type: 'string', enum: ['pc', 'mic'], description: 'pc: lo que suena en el ordenador (YouTube, Spotify…); mic: lo que oye el micrófono (alguien tocando o un altavoz)' },
+  }, ['source']),
+  strictTool('identify_song', 'Reconoce la canción que suena (como Shazam): escucha unos 9 segundos y devuelve el título, el artista, el álbum y el año, y enseña la portada en pantalla.', {
+    source: { type: 'string', enum: ['auto', 'pc', 'mic'], description: 'auto: el PC y el micrófono a la vez, usa lo que funcione (lo normal); pc: solo lo que suena en el ordenador; mic: solo el micrófono' },
   }, ['source']),
   strictTool('play_notes', 'Toca notas para enseñar cómo suenan: un acorde, un arpegio, una escala o un intervalo.', {
     midi: { type: 'array', items: { type: 'integer' }, description: 'Notas MIDI (60 = Do central), de 1 a 16' },
@@ -311,6 +315,11 @@ function registerAssistant() {
 
   // Voz en streaming: cada trozo del MP3 se manda a la página en cuanto llega (empieza a sonar sin esperar al final).
   ipcMain.handle('assistant:speak-stream', async (event, reqId, text) => {
+    // Nada que decir (solo signos o emojis): ElevenLabs respondía 400 «empty text».
+    if (typeof text !== 'string' || !/[\p{L}\p{N}]/u.test(text)) {
+      if (!event.sender.isDestroyed()) event.sender.send('assistant:audio-end', reqId);
+      return false;
+    }
     const k = readKeys();
     if (!k.eleven || !k.voiceId) return false;
     const send = (ch, ...args) => !event.sender.isDestroyed() && event.sender.send(ch, reqId, ...args);
@@ -417,7 +426,44 @@ function registerAssistant() {
       return false;
     }
   });
+  // ¿Qué canción es? Trozos de audio (WAV; el primero, el que más se oye) → Shazam (song_id.py).
+  ipcMain.handle('assistant:identify-song', async (_e, wavs) => {
+    const list = (Array.isArray(wavs) ? wavs : []).filter((b) => b instanceof Uint8Array && b.length > 20000).slice(0, 3);
+    if (!list.length) return { ok: false, error: 'no se oyó nada' };
+    return identifySong(list);
+  });
   app.on('before-quit', () => stt?.proc.kill());
+}
+
+/* ---------------- ¿Qué canción es? (Shazam, con la librería shazamio) ---------------- */
+let shazamReady = null;
+/** Instala shazamio la primera vez (en el Python de las herramientas). */
+function ensureShazam() {
+  shazamReady ??= T.runTool(T.PYTHON, ['-c', 'import shazamio'], { timeoutMs: 60 * 1000 })
+    .catch(() => T.runTool(T.PYTHON, ['-m', 'pip', 'install', '--quiet', 'shazamio'], { timeoutMs: 10 * 60 * 1000 }))
+    .catch((e) => {
+      shazamReady = null;
+      throw e;
+    });
+  return shazamReady;
+}
+async function identifySong(wavs) {
+  const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'dyli-song-'));
+  try {
+    const files = wavs.map((b, i) => {
+      const f = path.join(dir, `trozo-${i}.wav`);
+      fs.writeFileSync(f, Buffer.from(b));
+      return f;
+    });
+    await ensureShazam();
+    const out = await T.runTool(T.PYTHON, ['-I', T.toolScript('song_id.py'), ...files], { timeoutMs: 45 * 1000 });
+    const line = String(out ?? '').split(/\r?\n/).reverse().find((l) => l.trim().startsWith('{'));
+    return line ? JSON.parse(line) : { ok: false, error: 'Shazam no respondió' };
+  } catch (e) {
+    return { ok: false, error: String(e?.message ?? e).slice(0, 200) };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 module.exports = { registerAssistant };

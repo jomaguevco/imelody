@@ -50,6 +50,7 @@ import {
   isLiveInputSupported,
   listAudioInputs,
   onAudioDevicesChanged,
+  isFakeMic,
   progressionToMidi,
 } from '@imelody/audio';
 import { usePlayer } from '../usePlayer';
@@ -107,6 +108,7 @@ const ERROR_TEXT: Record<string, string> = {
     'FL Studio tiene ocupada la interfaz con ASIO4ALL. Cierra FL, pulsa Empezar a escuchar aquí y vuelve a abrirlo; o en FL ve a Opciones › Ajustes de audio y prueba "FL Studio ASIO" como dispositivo.',
   unsupported: 'Este navegador no permite capturar audio. Usa la app de escritorio, Chrome o Edge.',
   unknown: 'No se pudo abrir la entrada de audio.',
+  unplugged: 'Se desconectó la interfaz de audio. Vuelve a conectarla, o elige otra entrada, y pulsa Empezar a escuchar.',
 };
 
 const DEVICE_KEY = 'imelody.listen.device';
@@ -142,7 +144,8 @@ function storageSet(key: string, value: string): void {
 function pickDevice(list: AudioInputDevice[]): AudioInputDevice | null {
   const real = list.filter((d) => !isVirtualEntry(d) && d.label);
   const remembered = storageGet(DEVICE_KEY);
-  return real.find((d) => d.label === remembered) ?? real.find((d) => INTERFACE_PATTERN.test(d.label)) ?? null;
+  // Sin la interfaz, un micro de verdad: el predeterminado de Windows puede ser uno virtual y mudo (Iriun Webcam).
+  return real.find((d) => d.label === remembered) ?? real.find((d) => INTERFACE_PATTERN.test(d.label)) ?? real.find((d) => !isFakeMic(d.label)) ?? null;
 }
 
 function levelAdvice(peakDb: number): { text: string; tone: 'ok' | 'warn' | 'bad' } {
@@ -317,7 +320,8 @@ export function ListenPanel({
       const list = await listAudioInputs();
       setDevices(list);
       const chosen = pickDevice(list);
-      if (chosen) setDeviceId((current) => current || chosen.id);
+      // Si la elegida ya no está (se desenchufó la UMC22), no se guarda su id viejo: se pasa a la que haya.
+      setDeviceId((current) => (current && list.some((d) => d.id === current) ? current : chosen?.id ?? ''));
     } catch {
       /* sin permiso aún: la lista se rellena al empezar a escuchar */
     }
@@ -380,7 +384,11 @@ export function ListenPanel({
         channel: channelRef.current,
         frameSize: recommendedFrameSize,
         onInterrupted: () => {
-          setErrorText(ERROR_TEXT.busy!);
+          // ¿Se desenchufó o la acaparó otro programa? Mirando si sigue conectada.
+          void listAudioInputs()
+            .then((list) => list.some((d) => d.id === id))
+            .catch(() => true)
+            .then((still) => setErrorText(still || !id ? ERROR_TEXT.busy! : ERROR_TEXT.unplugged!));
           setStatus('error');
         },
         onFrame: (frame) => {

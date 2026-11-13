@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type FrameAnalysis, type ListenInstrument, analyzeFrame, recommendedFrameSize } from '@imelody/core';
-import { type InputChannel, type LiveFrame, LiveInput, LiveInputError, listAudioInputs } from '@imelody/audio';
+import { type InputChannel, type LiveFrame, LiveInput, LiveInputError, pickWorkingAudioInput, resolveAudioInput } from '@imelody/audio';
 import { trackPractice } from './mascot/desk/practice';
 
 const DEVICE_KEY = 'imelody.listen.device';
@@ -53,8 +53,9 @@ export function useInstrumentInput(
     inputRef.current = input;
     try {
       const label = storageGet(keys.device);
-      const devices = await listAudioInputs().catch(() => []);
-      const device = devices.find((d) => d.label === label);
+      // La elegida o, sin ella, el mejor micro de verdad (no uno virtual y mudo como Iriun).
+      const picked = await pickWorkingAudioInput(label);
+      const device = picked.id ? { id: picked.id } : undefined;
       const savedChannel = storageGet(keys.channel);
       const channel: InputChannel = savedChannel === '0' ? 0 : savedChannel === '1' ? 1 : 'auto';
       let lastPaint = 0;
@@ -63,7 +64,8 @@ export function useInstrumentInput(
         channel,
         frameSize: recommendedFrameSize,
         onInterrupted: () => {
-          setError(ERRORS.busy!);
+          // ¿Desenchufada o acaparada por otro programa?
+          void resolveAudioInput(label).then((now) => setError(now.missing || !device ? 'Se desconectó la entrada de audio. Conéctala y vuelve a empezar.' : ERRORS.busy!));
           stop();
         },
         onFrame: (frame) => {

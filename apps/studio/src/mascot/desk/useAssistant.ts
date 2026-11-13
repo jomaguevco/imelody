@@ -7,7 +7,8 @@
  * no hay claves. La conversación se guarda solo en memoria (se olvida tras 20 min sin hablar).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { encodePcm16Wav } from '@imelody/audio';
+import { encodePcm16Wav, pickWorkingAudioInput } from '@imelody/audio';
+import { OwnVoiceTrack, isHallucination, isStopPhrase, pcReference } from './ownVoice';
 import { mascot } from '../store';
 import { SpeechStream, playStream } from './speechStream';
 import { startBargeIn } from './bargeIn';
@@ -37,7 +38,12 @@ interface AssistantBridge {
   useVoice(id: string): Promise<{ id: string; name: string }>;
   transcribe(bytes: Uint8Array): Promise<string>;
   warmEar(): Promise<boolean>;
+  identifySong?(wavs: Uint8Array[]): Promise<SongMatch>;
 }
+/** Lo que devuelve Shazam (ver tools/song_id.py). `source`: cuál de los trozos se reconoció. */
+export type SongMatch =
+  | { ok: true; title: string; artist: string; cover: string | null; album: string | null; year: string | null; genre?: string | null; url?: string | null; source: number }
+  | { ok: false; error: string };
 export const assistantBridge = (): AssistantBridge | null =>
   (window as unknown as { imelodyDesktop?: { assistant?: AssistantBridge } }).imelodyDesktop?.assistant ?? null;
 
@@ -95,12 +101,13 @@ async function playMp3(bytes: Uint8Array, stopped: () => boolean): Promise<void>
 async function recordQuestion(onLevel: (l: number) => void, ctl: { mode: 'run' | 'finish' | 'cancel' }, hold = false, idleMs = 6000): Promise<Uint8Array | null> {
   let deviceId: string | undefined;
   try {
-    const label = localStorage.getItem('imelody.listen.device');
-    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
-    deviceId = devs.find((d) => d.label === label)?.deviceId;
+    // La interfaz elegida o, sin ella, el mejor micro de verdad (no uno virtual y mudo como Iriun).
+    deviceId = (await pickWorkingAudioInput(localStorage.getItem('imelody.listen.device'))).id;
   } catch {
     /* entrada por defecto */
   }
+  // Lo que suena en el PC, para no tomar por tuya la voz de un vídeo (ver ownVoice.ts).
+  const pc = await pcReference();
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: { ideal: 2 } },
   });
@@ -114,7 +121,10 @@ async function recordQuestion(onLevel: (l: number) => void, ctl: { mode: 'run' |
   proc.connect(mute).connect(c.destination);
   const chunks: Float32Array[] = [];
   const energy = [0, 0];
+  const own = new OwnVoiceTrack();
   let spoke = false;
+  /** Tiempo con TU voz (no la de un vídeo): hace falta un cuarto de segundo para contar como que hablaste. */
+  let ownMs = 0;
   let quietMs = 0;
   let totalMs = 0;
   let floor = 0.004;
@@ -138,8 +148,13 @@ async function recordQuestion(onLevel: (l: number) => void, ctl: { mode: 'run' |
       // Ruido de fondo: lo más bajo de los primeros instantes y con tope (si empezabas a hablar justo tras el aviso,
       // antes se tomaba tu propia voz como «ruido» y luego no te oía).
       if (totalMs < 400) floor = totalMs <= ms + 1 ? Math.min(0.01, rms * 1.3) : Math.min(floor, 0.01, rms * 1.3);
-      if (rms > Math.max(0.007, floor * 2.2)) {
-        spoke = true;
+      const loud = rms > Math.max(0.007, floor * 2.2);
+      // Solo cuenta lo que es tu voz: si el PC suena (un vídeo, música), el micro tiene que estar claramente por
+      // encima de lo que se cuela de él. Así un vídeo de fondo ni empieza ni alarga tu pregunta.
+      const mine = own.judge(20 * Math.log10(rms + 1e-9), pc ? pc.db() : -120);
+      if (loud && mine) {
+        ownMs += ms;
+        if (ownMs >= 250) spoke = true;
         quietMs = 0;
       } else quietMs += ms;
       // Para sola: 0,65 s de silencio tras hablar (antes 0,9), 15 s como mucho o 6 s sin decir nada. Manteniendo
@@ -224,7 +239,9 @@ export function useAssistant(context: () => string, runTool: ToolRunner) {
     let full = '';
     const say = (sentence: string) => {
       const t = sentence.trim();
-      if (!t || !voice) return;
+      // Sin ninguna letra ni número («…», «.», un emoji) no hay nada que decir: ElevenLabs lo rechazaba con un error
+      // («empty text», en el registro) y esa frase se perdía.
+      if (!t || !voice || !/[\p{L}\p{N}]/u.test(t)) return;
       // Se pide ya (en streaming) y suena en orden en cuanto llegan sus primeros trozos.
       const stream = new SpeechStream(b, t);
       spoken = spoken.then(async () => {
@@ -353,7 +370,8 @@ export function useAssistant(context: () => string, runTool: ToolRunner) {
     if (!opts.quiet) mascot.sound('pip');
     try {
       void b.warmEar();
-      const wav = await recordQuestion(setLevel, cancelRec.current, !!opts.hold, opts.followUp ? 8000 : 6000);
+      // Seguir la conversación: 5 s para empezar a hablar (antes 8: con un vídeo de fondo parecía no acabar nunca).
+      const wav = await recordQuestion(setLevel, cancelRec.current, !!opts.hold, opts.followUp ? 5000 : 6000);
       if (turn.current !== my) return null;
       if (!wav) {
         setPhase('idle');
@@ -364,7 +382,8 @@ export function useAssistant(context: () => string, runTool: ToolRunner) {
       // Whisper a veces escribe su nombre como suena («Dili», «Daily»…).
       const text = (await b.transcribe(wav)).trim().replace(/\b(dili|dily|daily|dylie|dilly)\b/gi, 'Dyli');
       if (turn.current !== my) return null;
-      if (!text) {
+      // Lo que Whisper se inventa con el ruido («Gracias.», «Subtítulos por Amara.org»): nadie habló.
+      if (!text || (isHallucination(text) && !isStopPhrase(text))) {
         setPhase('idle');
         if (!opts.followUp) setError('No entendí lo que dijiste.');
         return null;
@@ -409,6 +428,14 @@ export function useAssistant(context: () => string, runTool: ToolRunner) {
             if (!text || !convo.current) break;
           }
           firstTurn = false;
+          // «Para», «basta», «cállate», «gracias»…: se corta ya, sin preguntarle a Claude (como Siri).
+          if (isStopPhrase(text)) {
+            setHeard(text);
+            setReply('');
+            setPhase('idle');
+            mascot.sound('pip');
+            break;
+          }
           const bye = GOODBYE.test(text);
           // Mientras piensa o habla, tu voz puede interrumpirle: se calla y lo que dices es la nueva petición.
           const barge = startBargeIn(() => {
@@ -423,7 +450,11 @@ export function useAssistant(context: () => string, runTool: ToolRunner) {
             if (wav && b && convo.current) {
               setPhase('transcribing');
               const said = (await b.transcribe(wav).catch(() => '')).trim();
-              if (said) {
+              if (said && isStopPhrase(said)) {
+                setPhase('idle');
+                break;
+              }
+              if (said && !isHallucination(said)) {
                 next = said;
                 continue;
               }

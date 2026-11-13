@@ -88,6 +88,10 @@ export function foldReading(midi: number, prevStable: number | null, refs: numbe
     const octave = foldToRefs(midi, refs);
     const dist = (m: number) => Math.min(...refs.map((r) => Math.abs(m - r)));
     if (dist(third) + 1.5 < dist(octave) && dist(third) <= 1.5) return third;
+    // También si el triple cae justo en lo que ya cantabas (y la octava no): la voz va un poco desafinada respecto
+    // a la nota y la regla de arriba no lo veía. Simulador («Found a Way», 98,4 s): con la voz en 63,3, lecturas de
+    // 44 se doblaban a 68 y la bola saltaba cinco semitonos arriba y abajo.
+    if (prevStable !== null && Math.abs(third - prevStable) <= 1.5 && Math.abs(octave - prevStable) > 2.5) return third;
   }
   const keep = prevStable === null ? null : midi + Math.round((prevStable - midi) / 12) * 12;
   return keep !== null && Math.abs(keep - refs[0]!) <= 5 ? keep : foldToRefs(midi, refs);
@@ -105,6 +109,11 @@ export interface BallUpdate {
   scoring: boolean;
   /** El marcador: ¿esta altura (o silencio) acierta la nota de ahora? */
   score: (pitch: number | null) => boolean;
+  /**
+   * La nota que viene: su altura, cuánto falta para que empiece (ms) y cuánto antes se puede empezar a ir hacia ella
+   * como mucho (ms; p. ej. media nota actual). Con `anticipateMs`, la bola sale hacia ella con tiempo y llega justo.
+   */
+  next?: { midi: number; inMs: number; maxLeadMs: number } | null;
 }
 
 /** La bola de un cantante: sigue la voz con suavidad y se imanta a la barra al acertar. */
@@ -136,6 +145,29 @@ export interface KaraokeBallOptions {
   squash?: number;
   /** Mediana de las lecturas de los últimos `medianMs` ms: un pico suelto (una consonante, un quiebro) no mueve la bola. */
   medianMs?: number;
+  /** Mientras la voz «salta» sin confirmar (VoiceFollower.pendingJump), la bola se queda quieta en vez de ir hacia la altura vieja. */
+  holdOnJump?: boolean;
+  /** Al empezar una nota, durante estos ms, si la voz entra deslizándose hacia ella la bola va directa a la barra. */
+  graceMs?: number;
+  /** Lo más lejos (semitonos) que se dibuja la bola de la barra al desafinar: nunca «vuela». 0 = sin tope. */
+  maxOff?: number;
+  /**
+   * Ir hacia la nota siguiente ANTES de que empiece (como en los juegos de cantar): una curva en «S» que sale con
+   * tiempo y llega justo al empezar la nota, en vez de un tirón cuando ya la cantas. Tiempo base (ms) más
+   * `anticipatePerSt` ms por semitono de salto: un salto grande sale antes, así nunca es brusco. 0 = apagado.
+   */
+  anticipateMs?: number;
+  anticipatePerSt?: number;
+  /** Tope de velocidad suave (sin esquinas al alcanzarlo); ver WaveMotion. */
+  softCap?: boolean;
+  /** Cuánto antes (en múltiplos de 1/rigidez) se termina la «S» hacia la nota siguiente, para llegar a tiempo. */
+  leadFactor?: number;
+  /**
+   * Como en los juegos de ritmo: la forma de la onda la pone la MELODÍA (siempre suave) y tu voz solo la aparta de
+   * la barra despacio. El desvío visible (lo desafinado) pasa por su propio filtro lento (s): un vibrato, un quiebro
+   * o un cambio de voz ya no hacen picos en la cabeza de la estela. 0 = como antes (desvío inmediato).
+   */
+  offsetTau?: number;
 }
 
 export class KaraokeBall {
@@ -150,7 +182,7 @@ export class KaraokeBall {
     // Antes: 32 y tope 90 (antes 48 y 60): los saltos grandes de nota dibujan una «S» suave en vez de una esquina
     // (simulador: tirón máximo ÷2,5 y picos de aceleración −20 %, a cambio de llegar ~25 ms más tarde a la nota).
     const w = this.opts.stiffness ?? 22;
-    return new WaveMotion(w, w, this.opts.vmax ?? 60);
+    return new WaveMotion(w, w, this.opts.vmax ?? 60, !!this.opts.softCap);
   }
   private newFilter(): OneEuroFilter {
     return new OneEuroFilter(this.opts.minCutoff ?? 0.8);
@@ -179,6 +211,15 @@ export class KaraokeBall {
   voiced = false;
   /** ¿Acertaba el marcador en el último fotograma? */
   scoreHit = false;
+  /** La nota de ahora y cuándo empezó (para la entrada suave). */
+  private noteNow: number | null = null;
+  private noteAt = 0;
+  /** Distancia de la voz a la nota en el fotograma anterior (¿se acerca?). */
+  private lastGap: number | null = null;
+  /** Cuánto va ya hacia la nota siguiente (0-1): mientras, la bola cuenta como «sobre la barra» de la actual. */
+  antic = 0;
+  /** Desvío visible respecto a la barra (semitonos), ya filtrado (ver offsetTau). */
+  private off = 0;
 
   reset(): void {
     this.motion = this.newMotion();
@@ -195,6 +236,10 @@ export class KaraokeBall {
     this.voiced = false;
     this.hist = [];
     this.scoreHit = false;
+    this.noteNow = null;
+    this.noteAt = 0;
+    this.lastGap = null;
+    this.off = 0;
   }
 
   update(u: BallUpdate): void {
@@ -237,7 +282,8 @@ export class KaraokeBall {
       if (!this.lock && this.hitFor > 0.05) this.lock = true;
       else if (this.lock && this.missFor > 0.16) this.lock = false;
       // Acierto visible solo con la bola sobre la barra.
-      const onBar = u.noteMidi !== null && this.y !== null && Math.abs(this.y - u.noteMidi) < 1;
+      // (Saliendo ya hacia la nota siguiente también cuenta: se aparta de la barra a propósito.)
+      const onBar = u.noteMidi !== null && this.y !== null && (Math.abs(this.y - u.noteMidi) < 1 || this.antic > 0.02);
       this.hit = this.lock && onBar;
     } else {
       this.scoreHit = false;
@@ -246,15 +292,44 @@ export class KaraokeBall {
     }
     // El imán hacia la nota entra y sale en ~0,12 s.
     this.mag += ((this.lock ? 1 : 0) - this.mag) * (1 - Math.exp(-dt / (this.opts.magTau ?? 0.4)));
+    if (u.noteMidi !== this.noteNow) {
+      this.noteNow = u.noteMidi;
+      this.noteAt = u.nowMs;
+      this.lastGap = null;
+    }
+    const gap = isVoiced && this.pitch !== null && u.noteMidi !== null ? Math.abs(this.pitch - u.noteMidi) : null;
+    // Entrando en la nota: la voz se acerca (o ya está) y aún no han pasado `graceMs`: la bola va a la barra.
+    // Con la bola llegando a tiempo (anticipateMs), al empezar la nota se espera en la barra a que llegue la voz
+    // aunque aún siga en la nota anterior (quien canta suele entrar 0,1-0,2 s tarde): si no, volvía a por ella
+    // y dibujaba una «V».
+    const waitOnBar = (this.opts.anticipateMs ?? 0) > 0;
+    const entering =
+      (this.opts.graceMs ?? 0) > 0 &&
+      gap !== null &&
+      u.nowMs - this.noteAt < this.opts.graceMs! &&
+      gap < 7 &&
+      (waitOnBar || this.lastGap === null || gap <= this.lastGap + 0.05);
+    this.lastGap = gap;
+    if (!(isVoiced && u.noteMidi !== null)) this.off *= Math.exp(-dt / Math.max(0.05, this.opts.offsetTau ?? 0.05));
     let target: number;
-    if (isVoiced && this.pitch !== null) {
+    if (this.opts.holdOnJump && follow.pendingJump !== null && this.y !== null) {
+      // Un salto sin confirmar: ni hacia la altura vieja ni hacia la nueva hasta que se confirme (~60 ms).
+      target = this.motion.u;
+    } else if (entering) {
+      target = u.noteMidi!;
+    } else if (isVoiced && this.pitch !== null) {
       // El imán tira solo si tu voz ya está cerca de la nota: entero hasta medio semitono, nada a partir de 1,2.
       const near = !this.opts.nearGate ? 1 : u.noteMidi === null ? 0 : Math.max(0, Math.min(1, 1 - (Math.abs(this.pitch - u.noteMidi) - 0.5) / 0.7));
       const dz = this.opts.deadzone ?? 0;
       if (dz > 0 && u.noteMidi !== null) {
         const d = this.pitch - u.noteMidi;
         const ad = Math.abs(d);
-        target = u.noteMidi + Math.sign(d) * Math.max(0, ad - dz) * (this.opts.squash ?? 0.6);
+        const want = Math.max(0, ad - dz) * (this.opts.squash ?? 0.6);
+        const cap = this.opts.maxOff ?? 0;
+        const desired = Math.sign(d) * (cap > 0 ? Math.min(cap, want) : want);
+        const tau = this.opts.offsetTau ?? 0;
+        this.off = tau > 0 ? this.off + (desired - this.off) * (1 - Math.exp(-dt / tau)) : desired;
+        target = u.noteMidi + this.off;
       } else if (dz > 0) {
         // Entre dos notas (sin barra): la bola se desliza con calma hacia la que viene y no sigue los adornos de
         // la voz (antes dibujaba una «V» en cada hueco); solo un desvío grande la mueve, y poco.
@@ -264,6 +339,25 @@ export class KaraokeBall {
     }
     else if (this.y !== null) target = this.motion.u;
     else target = u.restMidi;
+    // Hacia la nota siguiente con tiempo: curva en «S» (suave al salir y al llegar) que termina justo al empezar
+    // la nota. El muelle va algo por detrás de su objetivo (~1/rigidez): se adelanta eso para caer en el momento.
+    this.antic = 0;
+    const base = this.opts.anticipateMs ?? 0;
+    // Solo cantando (o justo después): callado, la bola no se pone a recorrer las notas sola.
+    if (base > 0 && u.next && u.nowMs - follow.last.at < 600) {
+      const jump = Math.abs(u.next.midi - target);
+      const win = Math.min(u.next.maxLeadMs, base + (this.opts.anticipatePerSt ?? 0) * jump);
+      // Lo que el muelle va por detrás de su objetivo: con dos etapas críticas en serie, ~4/rigidez para llegar casi
+      // entero (antes se adelantaba solo 1/rigidez y, con un muelle blando, la bola llegaba tarde a la nota).
+      const lag = ((this.opts.leadFactor ?? 1) * 1000) / (this.opts.stiffness ?? 22);
+      const left = u.next.inMs - lag;
+      if (win > 20 && jump > 0.05 && left < win) {
+        const p = Math.max(0, Math.min(1, 1 - left / win));
+        const k = p * p * (3 - 2 * p);
+        target += (u.next.midi - target) * k;
+        this.antic = k;
+      }
+    }
     this.y = this.motion.step(target, dt, 1 + (this.opts.firm ?? 0.3) * this.mag);
     this.v = this.motion.v;
   }

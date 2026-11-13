@@ -8,10 +8,15 @@
  * Dyli escucha, piensa o habla, y mientras usa el micro para otra cosa (afinar, grabar una idea).
  */
 import { useEffect, useRef, useState } from 'react';
-import { encodePcm16Wav } from '@imelody/audio';
+import { encodePcm16Wav, pickWorkingAudioInput } from '@imelody/audio';
+import { estimatePitch } from '@imelody/core';
+import { karaokeSinging } from '../karaokeSignal';
+import { OwnVoiceTrack, isHallucination, pcReference } from './ownVoice';
+import { useDeviceChanges } from '../../useDeviceChanges';
 import { assistantBridge } from './useAssistant';
 
 const KEY = 'imelody.dyli.wake';
+
 /** Su nombre tal como lo escribe Whisper (español e inglés). */
 const NAME = /\b(?:hey\s+|oye\s+|ey\s+)?(dyli|dily|dili|dilly|dilli|daily|deli|dely|dylie|dyly|dilí|dylí|delhi|deily|dailie|diley|dali|dally|dyl)\b[\s,.!¡?¿:;-]*/i;
 
@@ -66,6 +71,7 @@ export function useWakeWord(enabled: boolean, paused: boolean, onWake: (rest: st
   pausedRef.current = paused;
   const wakeRef = useRef(onWake);
   wakeRef.current = onWake;
+  const deviceGen = useDeviceChanges();
 
   useEffect(() => {
     const b = assistantBridge();
@@ -77,12 +83,16 @@ export function useWakeWord(enabled: boolean, paused: boolean, onWake: (rest: st
       try {
         let deviceId: string | undefined;
         try {
-          const label = localStorage.getItem('imelody.listen.device');
-          deviceId = (await navigator.mediaDevices.enumerateDevices()).find((d) => d.kind === 'audioinput' && d.label === label)?.deviceId;
+          // Sin la interfaz conectada, el micro predeterminado; al enchufarla o quitarla se vuelve a abrir (deviceGen).
+          deviceId = (await pickWorkingAudioInput(localStorage.getItem('imelody.listen.device'))).id;
         } catch {
           /* entrada por defecto */
         }
+        if (stopped) return;
         // Con cancelación de eco: lo que suena por los altavoces (la música, la propia voz de Dyli) no cuenta como tu voz.
+        // Lo que suena en el PC: la voz de un vídeo no cuenta como alguien hablando (y no gasta Whisper).
+        const pc = await pcReference();
+        const own = new OwnVoiceTrack();
         stream = await navigator.mediaDevices.getUserMedia({
           audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
@@ -102,7 +112,7 @@ export function useWakeWord(enabled: boolean, paused: boolean, onWake: (rest: st
         void ctx.resume();
         setListening(true);
         // Para las pruebas: qué ha oído el oído de Dyli.
-        const dbg: { frames: number; segs: number; texts: string[]; state: string } = { frames: 0, segs: 0, texts: [], state: ctx.state };
+        const dbg: { frames: number; segs: number; skipped?: number; pcFrames?: number; mineFrames?: number; texts: string[]; state: string } = { frames: 0, segs: 0, texts: [], state: ctx.state };
         (window as unknown as { __wakeDbg?: typeof dbg }).__wakeDbg = dbg;
         let floor = 0.003;
         let seg: Float32Array[] | null = null;
@@ -110,6 +120,18 @@ export function useWakeWord(enabled: boolean, paused: boolean, onWake: (rest: st
         let loudMs = 0;
         let quietMs = 0;
         let segMs = 0;
+        /* ¿Es voz? Lo que tiene altura (vibra periódico) en el registro del habla. Con el micro del portátil (fondo
+           alto) cualquier ruido abría un trozo y Whisper pasaba el día transcribiendo ruido («Gracias», «Thank you»…):
+           40-110 % de un núcleo sin parar, quitándoselo al karaoke. Solo se transcribe si hay voz de verdad. */
+        let voicedChunks = 0;
+        let chunks = 0;
+        let half = new Float32Array(1024);
+        const isVoiced = (d: Float32Array): boolean => {
+          if (half.length !== d.length >> 1) half = new Float32Array(d.length >> 1);
+          for (let k = 0; k < half.length; k++) half[k] = 0.5 * (d[2 * k]! + d[2 * k + 1]!);
+          const p = estimatePitch(half, sr / 2);
+          return !!p && p.clarity >= 0.8 && p.frequency > 70 && p.frequency < 500;
+        };
         let busy = false;
         /** Lo que dijiste mientras Whisper revisaba otro trozo: no se tira, se revisa después (el más reciente). */
         let queued: Float32Array | null = null;
@@ -125,7 +147,7 @@ export function useWakeWord(enabled: boolean, paused: boolean, onWake: (rest: st
             .then((text) => {
               dbg.texts.push(text ?? '');
               if (dbg.texts.length > 20) dbg.texts.shift();
-              const rest = afterName(text ?? '');
+              const rest = isHallucination(text ?? '') ? null : afterName(text ?? '');
               if (rest !== null && !pausedRef.current) {
                 queued = null;
                 wakeRef.current(rest);
@@ -146,11 +168,18 @@ export function useWakeWord(enabled: boolean, paused: boolean, onWake: (rest: st
           let sum = 0;
           for (let i = 0; i < d.length; i++) sum += d[i]! * d[i]!;
           const rms = Math.sqrt(sum / d.length);
+          // Cada trozo: ¿es tu voz o lo que suena en el PC? (y de paso aprende cuánto se cuela; así, cuando le hablas,
+          // ya está calibrado).
+          const mine = own.judge(20 * Math.log10(rms + 1e-9), pc ? pc.db() : -120);
+          if (pc && pc.db() > -55) {
+            dbg.pcFrames = (dbg.pcFrames ?? 0) + 1;
+            if (mine) dbg.mineFrames = (dbg.mineFrames ?? 0) + 1;
+          }
           // Ruido de fondo: baja rápido, sube despacio.
           floor = rms < floor ? floor * 0.8 + rms * 0.2 : floor * 0.998 + rms * 0.002;
           // Más sensible que antes (×3 y 0,008): se le puede llamar en voz normal, sin gritar.
           const loud = rms > Math.max(0.005, floor * 2.2);
-          if (pausedRef.current) {
+          if (pausedRef.current || karaokeSinging()) {
             seg = null;
             pre = [];
             queued = null;
@@ -163,6 +192,8 @@ export function useWakeWord(enabled: boolean, paused: boolean, onWake: (rest: st
             loudMs = loud ? loudMs + ms : 0;
             if (loudMs >= 60) {
               seg = [...pre];
+              voicedChunks = 0;
+              chunks = 0;
               segMs = seg.length * ms;
               quietMs = 0;
             }
@@ -170,6 +201,11 @@ export function useWakeWord(enabled: boolean, paused: boolean, onWake: (rest: st
           }
           seg.push(d);
           segMs += ms;
+          if (loud) {
+            chunks++;
+            // Tu voz (con altura de voz y por encima de lo que se cuela del PC), no la de un vídeo.
+            if (mine && isVoiced(d)) voicedChunks++;
+          }
           quietMs = loud ? 0 : quietMs + ms;
           // Fin del trozo: medio segundo de silencio, o 7 s seguidos hablando.
           if (quietMs > 500 || segMs > 7000) {
@@ -177,6 +213,11 @@ export function useWakeWord(enabled: boolean, paused: boolean, onWake: (rest: st
             seg = null;
             loudMs = 0;
             if (segMs < 300) return;
+            // Sin voz (ruido, un golpe, la música): no se gasta Whisper.
+            if (voicedChunks < 3 || voicedChunks < chunks * 0.25) {
+              dbg.skipped = (dbg.skipped ?? 0) + 1;
+              return;
+            }
             const all = new Float32Array(parts.reduce((n, x) => n + x.length, 0));
             let o = 0;
             for (const x of parts) {
@@ -196,7 +237,7 @@ export function useWakeWord(enabled: boolean, paused: boolean, onWake: (rest: st
       for (const t of stream?.getTracks() ?? []) t.stop();
       void ctx?.close().catch(() => {});
     };
-  }, [enabled]);
+  }, [enabled, deviceGen]);
 
   return { listening };
 }

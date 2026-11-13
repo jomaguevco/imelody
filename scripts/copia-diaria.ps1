@@ -1,4 +1,4 @@
-# Copia diaria del proyecto iMelody a su repositorio privado de GitHub (jomaguevco/imelody).
+﻿# Copia diaria del proyecto iMelody a su repositorio privado de GitHub (jomaguevco/imelody).
 # La lanza cada día la tarea programada de Windows «iMelody - copia diaria»: si hay cambios, los guarda en un
 # commit y los sube. Así, si el viernes 20 de noviembre se publica el repositorio, lo publicado es lo más reciente.
 # Registro: %LOCALAPPDATA%\iMelody\copia-diaria.log

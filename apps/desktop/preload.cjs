@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
     useVoice: (id) => ipcRenderer.invoke('assistant:use-voice', id),
     transcribe: (bytes) => ipcRenderer.invoke('assistant:transcribe', bytes),
     warmEar: () => ipcRenderer.invoke('assistant:warm-ear'),
+    identifySong: (wavs) => ipcRenderer.invoke('assistant:identify-song', wavs),
   },
   // Publicación automática de seguridad del repositorio (ver publishing.cjs).
   publish: {

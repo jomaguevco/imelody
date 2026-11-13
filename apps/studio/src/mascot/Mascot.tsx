@@ -16,6 +16,7 @@
 import { useEffect, useRef } from 'react';
 import { createMascotGL } from './mascotGL';
 import { type MascotState, mascot } from './store';
+import { karaokeSinging } from './karaokeSignal';
 
 function spring(x: number, v: number, target: number, w: number, dt: number, z = 1): [number, number] {
   const a = w * w * (target - x) - 2 * z * w * v;
@@ -367,6 +368,8 @@ export function Mascot({
     let raf = 0;
     let last = performance.now();
     let drawnAt = 0;
+    let singCheckAt = 0;
+    let singingNow = false;
 
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
@@ -376,7 +379,14 @@ export function Mascot({
       }
       // A la frecuencia de la pantalla (cada fotograma solo copia capas ya pintadas: es barato); en modo
       // concentración (karaoke, piano), 4 fps. Con el tope de 30 fps se veía trabado.
-      const minGap = mascot.focused ? 250 : 0;
+      // Con el karaoke cantando (aunque sea en otra ventana), 4 fps: el karaoke necesita la gráfica. Si no, a la
+      // frecuencia de la pantalla (un tope de 60 fps en una pantalla de 120 Hz saltaba a veces dos fotogramas y Dyli
+      // se veía a tirones; lo notó el usuario).
+      if (now - singCheckAt > 1000) {
+        singCheckAt = now;
+        singingNow = karaokeSinging();
+      }
+      const minGap = mascot.focused || singingNow ? 250 : 0;
       if (now - drawnAt < minGap) return;
       drawnAt = now;
       const dt = Math.min(0.06, (now - last) / 1000);

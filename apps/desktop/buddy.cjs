@@ -150,6 +150,10 @@ function closeBuddy() {
   if (win && !win.isDestroyed()) win.close();
 }
 
+/** Arrastre en curso: la posición con decimales (ver «buddy:move»). */
+let drag = null;
+let dragTimer = null;
+
 function registerBuddy(options) {
   hooks = { ...hooks, ...options };
   ipcMain.handle('buddy:toggle', () => {
@@ -172,8 +176,19 @@ function registerBuddy(options) {
   // Arrastrar a Dyli: la página manda cuánto se movió el ratón (en la pantalla).
   ipcMain.on('buddy:move', (e, dx, dy) => {
     if (!win || e.sender !== win.webContents) return;
-    const [bx, by] = win.getPosition();
-    win.setPosition(Math.round(bx + Number(dx || 0)), Math.round(by + Number(dy || 0)));
+    // La posición del arrastre se lleva con decimales aquí (leerla de la ventana en cada paso la redondeaba y, con el
+    // escalado al 125 %, Dyli se iba desplazando solo); se vuelve a leer al empezar cada arrastre.
+    if (!drag) {
+      const [bx, by] = win.getPosition();
+      drag = { x: bx, y: by };
+    }
+    drag.x += Number(dx || 0);
+    drag.y += Number(dy || 0);
+    clearTimeout(dragTimer);
+    dragTimer = setTimeout(() => (drag = null), 400);
+    // Con el tamaño fijo en cada movimiento: en Windows con escalado (125 %), setPosition en una ventana transparente
+    // la hacía crecer un píxel cada vez y, al arrastrar a Dyli, la ventana (y la tarjeta de la canción) se agrandaba.
+    win.setBounds({ x: Math.round(drag.x), y: Math.round(drag.y), width: W, height: H });
   });
   if (readState().open) openBuddy();
 }

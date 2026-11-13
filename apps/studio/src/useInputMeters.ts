@@ -4,10 +4,16 @@
  * Solo mientras `on` (fuera de la canción: cantando, el micro lo usa el karaoke).
  */
 import { useEffect, useState } from 'react';
+import { pickWorkingAudioInput } from '@imelody/audio';
+import { useDeviceChanges } from './useDeviceChanges';
 
 export function useInputMeters(on: boolean, deviceLabel: string) {
   const [levels, setLevels] = useState<[number, number]>([0, 0]);
   const [stereo, setStereo] = useState(true);
+  /** El micro que se está midiendo (sin la interfaz, el que se eligió solo). */
+  const [label, setLabel] = useState<string | null>(null);
+  // Al enchufar o desenchufar la interfaz, los medidores se vuelven a abrir con lo que haya.
+  const deviceGen = useDeviceChanges();
   useEffect(() => {
     if (!on) {
       setLevels([0, 0]);
@@ -19,10 +25,12 @@ export function useInputMeters(on: boolean, deviceLabel: string) {
     let raf = 0;
     void (async () => {
       try {
-        const dev = deviceLabel ? (await navigator.mediaDevices.enumerateDevices()).find((d) => d.kind === 'audioinput' && d.label === deviceLabel) : undefined;
+        const dev = await pickWorkingAudioInput(deviceLabel);
+        if (!stopped) setLabel(dev.label ?? null);
+        if (stopped) return;
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
-            deviceId: dev ? { exact: dev.deviceId } : undefined,
+            deviceId: dev.id ? { exact: dev.id } : undefined,
             echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false,
@@ -73,6 +81,6 @@ export function useInputMeters(on: boolean, deviceLabel: string) {
       stream?.getTracks().forEach((t) => t.stop());
       void ctx?.close().catch(() => {});
     };
-  }, [on, deviceLabel]);
-  return { levels, stereo };
+  }, [on, deviceLabel, deviceGen]);
+  return { levels, stereo, label };
 }

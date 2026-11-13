@@ -63,3 +63,4 @@ export * from './song/drums.js';
 export * from './analysis/songBleed.js';
 export * from './analysis/waveMotion.js';
 export * from './analysis/karaokeVoice.js';
+export * from './analysis/ownVoice.js';

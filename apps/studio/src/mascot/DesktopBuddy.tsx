@@ -19,6 +19,8 @@ import { DrumDetector, TUNINGS, analyzeFrame, fromMidi, keyFromChroma, noteToStr
 import { SmoothPos } from '../components/SmoothBar';
 import { InstrumentChord, diagramKindOf } from '../components/InstrumentChord';
 import { useInstrumentInput } from '../useInstrumentInput';
+import { type SongResult, type SongSource, identifySong } from './desk/songId';
+import { pickWorkingAudioInput } from '@imelody/audio';
 import { Mascot } from './Mascot';
 import { setSoundMuted, soundMuted } from './sounds';
 import { type MascotState, mascot } from './store';
@@ -145,7 +147,7 @@ function usePcSound() {
         let deviceId: string | undefined;
         try {
           const label = localStorage.getItem('imelody.listen.device');
-          deviceId = (await navigator.mediaDevices.enumerateDevices()).find((d) => d.kind === 'audioinput' && d.label === label)?.deviceId;
+          deviceId = (await pickWorkingAudioInput(label)).id;
         } catch {
           /* entrada por defecto */
         }
@@ -460,6 +462,44 @@ export function DesktopBuddy() {
     parts.push(`práctica: racha ${ps.streak} días, hoy ${ps.todayMin} min`);
     return parts.join('; ') + '.';
   };
+  /* ---- ¿Qué canción es? (Shazam): escucha el PC y el micro a la vez y enseña portada, título y artista ---- */
+  const [song, setSong] = useState<{ r: SongResult; at: number } | null>(null);
+  const [songBusy, setSongBusy] = useState(false);
+  const [songLevel, setSongLevel] = useState(0);
+  const songBusyRef = useRef(false);
+  const songLevelRef = useRef(0);
+  const findSong = async (source: SongSource = 'auto'): Promise<SongResult> => {
+    if (songBusyRef.current) return { ok: false, error: 'ya estoy escuchando' };
+    songBusyRef.current = true;
+    setSongBusy(true);
+    setSong(null);
+    try {
+      const r = await identifySong(source, (l) => {
+        songLevelRef.current = l;
+        setSongLevel(l);
+      });
+      setSong({ r, at: Date.now() });
+      if (r.ok) mascot.react('excited', false);
+      return r;
+    } finally {
+      songBusyRef.current = false;
+      setSongBusy(false);
+      songLevelRef.current = 0;
+      setSongLevel(0);
+    }
+  };
+  // Diagnóstico (solo con «imelody.debug» = 1): reconocer forzando la fuente, para probar el micro y el PC por separado.
+  try {
+    if (localStorage.getItem('imelody.debug') === '1') (window as unknown as { __findSong?: typeof findSong }).__findSong = findSong;
+  } catch {
+    /* sin almacenamiento */
+  }
+  // La tarjeta se va sola: si no la reconoció, a los 10 s; si la reconoció, al minuto (o al cerrarla).
+  useEffect(() => {
+    if (!song) return undefined;
+    const id = window.setTimeout(() => setSong(null), song.r.ok ? 60000 : 10000);
+    return () => window.clearTimeout(id);
+  }, [song]);
   const FUNCS = ['hear', 'tune', 'metro', 'record', 'practice'] as const;
   const SECTIONS = ['listen', 'explore', 'sheets', 'tabs', 'videos', 'midi', 'progressions', 'melody', 'score', 'song', 'scales', 'instruments', 'circle', 'tuner'];
   const runTool = async (name: string, input: Record<string, unknown>): Promise<string> => {
@@ -500,6 +540,16 @@ export function DesktopBuddy() {
         acordes_del_tono: h.key ? keyChords(h.key.tonic, h.key.minor) : [],
         sigue_escuchando: true,
       });
+    }
+    if (name === 'identify_song') {
+      const from = input.source;
+      if (from !== 'auto' && from !== 'pc' && from !== 'mic') throw new Error('source: auto, pc o mic');
+      const r = await findSong(from);
+      return JSON.stringify(
+        r.ok
+          ? { titulo: r.title, artista: r.artist, album: r.album, año: r.year, genero: r.genre ?? null, escuchada_en: r.from === 'pc' ? 'el PC' : 'el micrófono', portada_en_pantalla: !!r.cover }
+          : { no_reconocida: r.error },
+      );
     }
     if (name === 'play_notes') {
       const midi = input.midi;
@@ -603,6 +653,12 @@ export function DesktopBuddy() {
   };
   const toggleMenu = () => {
     touched.current = performance.now();
+    // Como con Siri: tocar a Dyli mientras te escucha, piensa o habla le corta (y termina la conversación).
+    if (voiceUi && (talk.conversing || talk.phase !== 'idle')) {
+      talk.endConversation();
+      setVoiceUi(false);
+      return;
+    }
     setVoiceUi(false);
     setMenu((o) => {
       if (o) {
@@ -744,6 +800,7 @@ export function DesktopBuddy() {
       return { mood: tune.cents > 0 ? 'sharp' : 'flat', lean: Math.max(-1, Math.min(1, tune.cents / 40)), level: lvl, halo };
     }
     if (pc.listening) return { mood: 'listening', lean: 0, level: pc.heard.level, halo };
+    if (songBusyRef.current) return { mood: 'listening', lean: 0, level: songLevelRef.current, halo };
     const now = performance.now();
     if (now - mascot.cheerAt < 1800) return { mood: 'happy', lean: 0, level: 0, halo };
     // Reposando (sin menú ni nada en marcha) un rato: se duerme.
@@ -866,9 +923,46 @@ export function DesktopBuddy() {
   const stats = mode === 'practice' ? practiceStats() : null;
   const maxWeek = stats ? Math.max(10, ...stats.week.map((d) => d.min)) : 10;
 
+  // ¿Qué canción es?: la tarjeta (portada, título, artista) justo encima de Dyli o de su menú.
+  const songCard =
+    songBusy || song ? (
+      <div className={`dyli-song ${songBusy ? 'busy' : song?.r.ok ? 'ok' : 'miss'}`} data-hit aria-live="polite">
+          {songBusy ? (
+            <span className="dyli-voice-listen">
+              Escuchando la canción
+              <i style={{ transform: `scaleY(${0.3 + songLevel * 1.4})` }} />
+              <i style={{ transform: `scaleY(${0.3 + songLevel * 1.9})` }} />
+              <i style={{ transform: `scaleY(${0.3 + songLevel * 1.2})` }} />
+            </span>
+          ) : song?.r.ok ? (
+            <>
+              {song.r.cover ? <img className="dyli-song-cover" src={song.r.cover} alt={`Portada de ${song.r.title}`} /> : <div className="dyli-song-cover none">♪</div>}
+              <div className="dyli-song-text">
+                <b>{song.r.title}</b>
+                <span>{song.r.artist}</span>
+                {(song.r.album || song.r.year) && <small>{[song.r.album, song.r.year].filter(Boolean).join(' · ')}</small>}
+              </div>
+            </>
+          ) : (
+            <span className="dyli-song-text">
+              <b>No la reconozco</b>
+              <small>{song?.r.ok === false ? song.r.error : ''} · Sube el volumen o acerca el micro.</small>
+            </span>
+          )}
+          {!songBusy && (
+            <button className="dyli-song-close" onClick={() => setSong(null)} aria-label="Cerrar" title="Cerrar">
+              ×
+            </button>
+          )}
+        </div>
+    ) : null;
+
   return (
     <div className="dyli-desk">
-      {voiceUi && !menu && (
+      {!menu && (voiceUi || songCard) && (
+        <div className="dyli-float">
+          {songCard}
+          {voiceUi && (
         <div className={`dyli-voice ${talk.phase}`} aria-live="polite">
           {talk.phase === 'listening' ? (
             <span className="dyli-voice-listen">
@@ -885,7 +979,10 @@ export function DesktopBuddy() {
             <span>{talk.reply.length > 280 ? '…' + talk.reply.slice(-280) : talk.reply || '…'}</span>
           )}
         </div>
+          )}
+        </div>
       )}
+      {menu && songCard}
       {menu && mode && (
         <div className="dyli-bubble" data-hit>
           {mode === 'talk' && (
@@ -897,6 +994,11 @@ export function DesktopBuddy() {
           {mode === 'hear' && (
             <>
               <p className="dyli-title">¿Qué suena?</p>
+              <div className="dyli-actions">
+                <button className="dyli-btn" onClick={() => void findSong('auto')} disabled={songBusy} title="Escucha el PC y el micrófono a la vez y te dice el título, el artista y la portada">
+                  {songBusy ? 'Escuchando…' : '¿Qué canción es?'}
+                </button>
+              </div>
               {!pc.listening ? (
                 <>
                   <p className="dyli-hint">Pon música en cualquier programa y te digo su tono, cómo tocar sus acordes y dónde poner la cejilla.</p>

@@ -102,6 +102,82 @@ export async function listAudioInputs(): Promise<AudioInputDevice[]> {
     .map((d, i) => ({ id: d.deviceId, label: d.label || `Entrada ${i + 1}` }));
 }
 
+/** Las entradas «Predeterminado - …» y «Comunicaciones - …» de Windows: no son un aparato, cambian de nombre. */
+export const isVirtualInput = (d: AudioInputDevice) => d.id === 'default' || d.id === 'communications' || /^(Default|Predeterminado|Communications|Comunicaciones) - /.test(d.label);
+
+/** Interfaces de audio (la UMC22 sale como «USB Audio CODEC»). */
+const INTERFACE_RE = /USB Audio CODEC|UMC|Behringer|Focusrite|Scarlett|Audient|MOTU|PreSonus|Steinberg|M-Audio|Zoom U|iRig/i;
+/**
+ * Micros que no son un micro de verdad: el del móvil como webcam (Iriun, DroidCam…), cables virtuales, la mezcla
+ * estéreo. En este PC Windows tenía de predeterminado «Micrófono (Iriun Webcam)», mudo (solo ceros) sin el móvil
+ * conectado: sin la UMC22, el karaoke y Dyli escuchaban silencio.
+ */
+const FAKE_MIC_RE = /Iriun|DroidCam|EpocCam|Camo\b|Virtual|VB-Audio|CABLE Output|Voicemeeter|Steam Streaming|Mezcla est[eé]reo|Stereo Mix|What U Hear|OBS/i;
+export const isFakeMic = (label: string) => FAKE_MIC_RE.test(label);
+
+/**
+ * Las entradas a probar, de mejor a peor, mirando lo conectado AHORA: la elegida (si está), una interfaz de audio,
+ * la predeterminada de Windows si es un micro de verdad, los demás micros de verdad y, al final, los virtuales.
+ */
+export async function audioInputCandidates(label: string | null | undefined): Promise<AudioInputDevice[]> {
+  const all = await listAudioInputs();
+  const real = all.filter((d) => !isVirtualInput(d));
+  const chosen = label ? real.find((d) => d.label === label) : undefined;
+  const defLabel = all.find((d) => d.id === 'default')?.label.replace(/^(Default|Predeterminado) - /, '');
+  const def = real.find((d) => d.label === defLabel);
+  const order = [
+    chosen,
+    ...real.filter((d) => INTERFACE_RE.test(d.label) && !isFakeMic(d.label)),
+    def && !isFakeMic(def.label) ? def : undefined,
+    ...real.filter((d) => !isFakeMic(d.label)),
+    ...real.filter((d) => isFakeMic(d.label)),
+  ];
+  const seen = new Set<string>();
+  return order.filter((d): d is AudioInputDevice => !!d && !seen.has(d.id) && !!seen.add(d.id));
+}
+
+/**
+ * La entrada que hay que abrir para una interfaz guardada por su nombre. Si no está conectada (p. ej. sin la UMC22)
+ * se elige el mejor micro de verdad que haya (no el predeterminado a ciegas: puede ser uno virtual y mudo), y
+ * `missing` dice que falta la elegida.
+ */
+export async function resolveAudioInput(label: string | null | undefined): Promise<{ id: string | undefined; label: string | undefined; missing: boolean }> {
+  try {
+    const list = await audioInputCandidates(label);
+    const first = list[0];
+    return { id: first?.id, label: first?.label, missing: !!label && first?.label !== label };
+  } catch {
+    return { id: undefined, label: undefined, missing: !!label };
+  }
+}
+
+/**
+ * Como resolveAudioInput, pero abriendo un instante cada candidato: si llega mudo (Windows lo da por conectado pero
+ * no manda sonido, como Iriun sin el móvil), se pasa al siguiente. Para lo que va a escuchar de verdad.
+ */
+export async function pickWorkingAudioInput(label: string | null | undefined): Promise<{ id: string | undefined; label: string | undefined; missing: boolean }> {
+  let list: AudioInputDevice[] = [];
+  try {
+    list = await audioInputCandidates(label);
+  } catch {
+    /* sin lista: la predeterminada */
+  }
+  for (const d of list) {
+    // La que eligió el usuario se respeta tal cual (si FL la tiene ocupada, que se diga, no cambiar a escondidas).
+    if (label && d.label === label) return { id: d.id, label: d.label, missing: false };
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: d.id } } });
+      const muted = s.getAudioTracks()[0]?.muted ?? true;
+      s.getTracks().forEach((t) => t.stop());
+      if (!muted) return { id: d.id, label: d.label, missing: !!label && d.label !== label };
+    } catch {
+      /* ocupada o desaparecida: la siguiente */
+    }
+  }
+  const first = list[0];
+  return { id: first?.id, label: first?.label, missing: !!label && first?.label !== label };
+}
+
 /** Avisa cuando se conecta o desconecta un dispositivo. Devuelve cómo dejar de escuchar. */
 export function onAudioDevicesChanged(handler: () => void): () => void {
   if (!isLiveInputSupported()) return () => {};
@@ -125,7 +201,7 @@ export class LiveInput {
   private external = false;
 
   /** Debe llamarse desde un gesto del usuario (clic), o el navegador lo bloquea. */
-  async start(options: LiveInputOptions): Promise<{ sampleRate: number; channels: number; label: string }> {
+  async start(options: LiveInputOptions): Promise<{ sampleRate: number; channels: number; label: string; muted: boolean }> {
     this.stop();
     if (!isLiveInputSupported()) {
       throw new LiveInputError('unsupported', 'Este navegador no permite capturar audio.');
@@ -138,7 +214,10 @@ export class LiveInput {
         audio: {
           deviceId: options.deviceId ? { exact: options.deviceId } : undefined,
           echoCancellation: !!options.voice,
-          noiseSuppression: !!options.voice,
+          /* Sin supresión de ruido ni para la voz: deforma las notas largas (una vocal sostenida le parece «ruido
+             estable»). Medido con el micro del portátil y una voz sintética por los altavoces: con ella, 92 % de
+             lecturas y 88 % correctas; solo con la cancelación de eco, 99 % y 99 %. */
+          noiseSuppression: false,
           autoGainControl: false,
           channelCount: { ideal: 2 },
         },
@@ -174,7 +253,8 @@ export class LiveInput {
 
     const hop = options.hopMs ?? 50;
     this.timer = setInterval(() => this.tick(options.onFrame), hop);
-    return { sampleRate: context.sampleRate, channels, label: track.label };
+    // muted: el aparato no da sonido (p. ej. el micro de Iriun Webcam sin el móvil conectado).
+    return { sampleRate: context.sampleRate, channels, label: track.label, muted: track.muted };
   }
 
   /**

@@ -13,6 +13,40 @@ describe('foldReading', () => {
     // Nota 64; el detector lee 45 (×1/3): con octavas quedaría en 69, una quinta por encima.
     expect(foldReading(44.98, null, [64])).toBeCloseTo(64, 0);
   });
+  it('corrige el periodo triple aunque la voz vaya algo desafinada respecto a la nota', () => {
+    // Voz en 63,3 con la nota en 61 (y 65 cerca): 44 debe volver a ~63, no doblarse a 68.
+    expect(foldReading(43.98, 63.32, [61, 65])).toBeCloseTo(63, 0);
+  });
+});
+
+describe('KaraokeBall · modo ágil', () => {
+  const run = (opts: ConstructorParameters<typeof KaraokeBall>[0], voice: (ms: number) => number | null) => {
+    const f = new VoiceFollower();
+    const b = new KaraokeBall(opts);
+    const ys: number[] = [];
+    // 0,5 s en la nota 63 y luego la nota 60, a la que se entra deslizándose desde abajo (54 → 60 en 150 ms).
+    for (let k = 0; k < 120; k++) {
+      const now = k * (1000 / 120);
+      const note = now < 500 ? 63 : 60;
+      const m = voice(now);
+      if (k % 2 === 0) f.feed({ midi: m }, now, note);
+      b.update({ nowMs: now, dt: 1 / 120, follow: f, noteMidi: note, restMidi: note, scoring: true, score: (p) => p !== null && Math.abs(p - note) < 1 });
+      if (now >= 500) ys.push(b.y!);
+    }
+    return ys;
+  };
+  const scoop = (ms: number) => (ms < 500 ? 63 : ms < 650 ? 54 + ((ms - 500) / 150) * 6 : 60);
+  it('al entrar en una nota deslizándose no dibuja un valle por debajo', () => {
+    const ys = run({ deadzone: 1, squash: 0.25, stiffness: 40, vmax: 110, graceMs: 150, holdOnJump: true }, scoop);
+    // Baja de 63 a 60 sin hundirse por debajo de la barra (el valle que dibujaba siguiendo el deslizamiento).
+    // Sin la entrada directa (graceMs 0) baja hasta 59,83; con ella no pasa de 60.
+    expect(Math.min(...ys)).toBeGreaterThan(59.95);
+    expect(Math.abs(ys[ys.length - 1]! - 60)).toBeLessThan(0.1);
+  });
+  it('desafinando mucho, la bola no se aleja más que el tope', () => {
+    const ys = run({ deadzone: 1, squash: 0.6, stiffness: 40, maxOff: 3 }, (ms) => (ms < 500 ? 63 : 75));
+    expect(Math.max(...ys.slice(-20))).toBeLessThanOrEqual(63.01);
+  });
 });
 
 describe('KaraokeBall', () => {

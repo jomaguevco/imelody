@@ -1,4 +1,5 @@
 import { mascot } from '../mascot/store';
+import { KARAOKE_ACTIVE_KEY } from '../mascot/karaokeSignal';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   type LineNote,
@@ -73,6 +74,13 @@ interface Popup {
   row?: number;
 }
 
+/* Cachés del dibujo del karaoke que sobreviven a cada arranque/pausa (antes se rehacían y la primera racha de cada
+   canción pagaba crearlas y subirlas a la tarjeta gráfica: un parón de ~300 ms). */
+type Sprite = { c: HTMLCanvasElement; w: number; h: number; asc: number };
+const SPRITE_CACHE = new Map<string, Sprite>();
+const GLOW_CACHE: Record<string, HTMLCanvasElement> = {};
+const VIGNETTE: { c: HTMLCanvasElement | null } = { c: null };
+
 /** Un brillo redondo pintado una vez: mucho más barato que `shadowBlur` en cada partícula. */
 function makeGlow(color: string): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -92,14 +100,15 @@ function makeGlow(color: string): HTMLCanvasElement {
 interface SessionLog {
   started: string;
   gaps: number[][];
-  /** Cada 50 ms: [pos, oído, bola, altura, nota, acierto, voz, lectura cruda, bloqueada, nivel dB]. */
+  /** Cada 50 ms: [pos, oído, bola, altura, nota, acierto, voz, lectura cruda, bloqueada, nivel dB, nivel de la canción dB]. */
   trace: (number | null)[][];
   lastAt: number;
   lastRaw: number | null;
   lastBlocked: boolean;
   lastLevel: number;
+  lastRef: number | null;
 }
-const newSessionLog = (): SessionLog => ({ started: new Date().toISOString(), gaps: [], trace: [], lastAt: 0, lastRaw: null, lastBlocked: false, lastLevel: -100 });
+const newSessionLog = (): SessionLog => ({ started: new Date().toISOString(), gaps: [], trace: [], lastAt: 0, lastRaw: null, lastBlocked: false, lastLevel: -100, lastRef: null });
 const SESSIONS_KEY = 'imelody.sing.sessions';
 /** Guarda las dos últimas sesiones (unos 100 KB cada una). */
 function saveSession(L: SessionLog, notes: number): void {
@@ -131,7 +140,38 @@ interface Singer {
 /* Modo juego: a menos de 1 semitono de la nota, la bola va sobre la barra (sin enseñar cada desafinación); más
    lejos, solo el exceso, a la mitad; y la mediana de 120 ms quita los picos sueltos. Simulador (3 canciones):
    erráticos 2/4/2 → 1/1/1, aceleración p95 −10 %, llegada a la nota +8 ms. */
-const newBall = (): BallState => new KaraokeBall({ deadzone: 1, squash: 0.5, medianMs: 120 });
+/* «Mucho más ágil, ondas suaves, nada de saltos raros» (el usuario, 12-nov). Medido con karaoke-sim (4 canciones,
+   mismo código), frente a la versión de la mañana (muelle 22, mediana 120):
+   - muelle 40 y mediana 60 ms: llega a la nota en 92-108 ms (antes 192-225);
+   - entrada directa a la barra (graceMs) y bola quieta mientras se confirma un salto (holdOnJump), tope de 3 st
+     (maxOff) y aplastado 0,25: erráticos 0/0/1/0 (antes 0/2/4/2), bola en la barra 81-87 % (antes 61-74 %),
+     «acierta con la bola fuera» 4-7 % (antes 13-21 %). La suavidad de las ondas la da la estela (abajo). */
+/* Y «que la onda se mueva desde atrás, progresiva, que caiga justo en las notas» (el usuario): la bola sale hacia la
+   nota siguiente con tiempo (160 ms + 30 ms por semitono de salto, como mucho el 60 % del tramo) en una curva en «S»
+   y espera en la barra a que entre la voz (graceMs 250). Simulador: bola sobre la nota al empezar 53-78 % (antes
+   11-31 %), picos de aceleración ÷2, erráticos 0/0/1/1 (igual). */
+/* «Como un látigo: que suba despacio y baje despacio, que la ondulación salga de la cola y no haya cambios bruscos en
+   la cabeza» (el usuario, 12-nov noche). Muelle blando (28) sin endurecerse al acertar (firm 0) y con tope de
+   velocidad suave (softCap), y la «S» hacia la nota siguiente sale antes cuanto mayor es el salto (280 ms + 50 ms
+   por semitono) y termina ~4/rigidez antes de la nota (leadFactor 4) para caer a tiempo. Simulador (4 canciones):
+   picos de aceleración p99 −60 % (605-976 → 232-392), estela más suave, cae justo en la nota 65-86 % (antes
+   53-77 %), erráticos 0/1/0/0; a cambio, algo menos de tiempo sobre la barra (sale antes, despacio). */
+const newBall = (): BallState =>
+  new KaraokeBall({
+    deadzone: 1,
+    squash: 0.25,
+    medianMs: 60,
+    stiffness: 28,
+    vmax: 75,
+    softCap: true,
+    firm: 0,
+    holdOnJump: true,
+    graceMs: 250,
+    maxOff: 3,
+    anticipateMs: 280,
+    anticipatePerSt: 50,
+    leadFactor: 4,
+  });
 /** Colores del segundo cantante (tu amigo): oro y verde neón. */
 const NEON2_HIT = '#ffd84a';
 const NEON2_MISS = '#ff5ccd';
@@ -259,7 +299,25 @@ export function SingPractice({
   useEffect(() => {
     if (!active) return;
     mascot.focus(true);
-    return () => mascot.focus(false);
+    // Y el oído de Dyli (en su ventana) se calla mientras cantas: el micro es del karaoke y Whisper le quitaba CPU.
+    const beat = () => {
+      try {
+        localStorage.setItem(KARAOKE_ACTIVE_KEY, String(Date.now()));
+      } catch {
+        /* sin almacenamiento */
+      }
+    };
+    beat();
+    const id = window.setInterval(beat, 4000);
+    return () => {
+      window.clearInterval(id);
+      try {
+        localStorage.removeItem(KARAOKE_ACTIVE_KEY);
+      } catch {
+        /* nada */
+      }
+      mascot.focus(false);
+    };
   }, [active]);
   const [fullscreen, setFullscreen] = useState(false);
   const songEnd = line.length ? line[line.length - 1]![1] : 0;
@@ -295,6 +353,7 @@ export function SingPractice({
       L.lastRaw = r.midi === null ? null : Math.round(r.midi * 100) / 100;
       L.lastBlocked = !!r.blocked || (r.midi !== null && gated.midi === null);
       L.lastLevel = r.level;
+      L.lastRef = r.refDb === undefined ? null : Math.round(r.refDb);
     }
     const t = clock.current.pos - latency;
     let midi = gated.midi;
@@ -332,9 +391,21 @@ export function SingPractice({
     const id = window.setInterval(() => setPhoneLevels(Object.fromEntries(phoneMics.levels)), 80);
     return () => window.clearInterval(id);
   }, [phoneRoom]);
+  const [roomError, setRoomError] = useState<string | null>(null);
   const openPhoneRoom = async () => {
-    const r = await phoneBridge()?.open();
-    if (r) setPhoneRoom({ code: r.code, ips: r.ips, webPort: r.webPort });
+    setRoomError(null);
+    const b = phoneBridge();
+    if (!b) {
+      setRoomError('Los móviles como micro solo funcionan en la app de escritorio.');
+      return;
+    }
+    try {
+      const r = await b.open();
+      if (r) setPhoneRoom({ code: r.code, ips: r.ips, webPort: r.webPort });
+      else setRoomError('No se pudo abrir la sala para los móviles. Prueba otra vez.');
+    } catch {
+      setRoomError('No se pudo abrir la sala para los móviles (¿otro programa usa los puertos 47777-47779?).');
+    }
   };
   const closePhoneRoom = async () => {
     await phoneBridge()?.close();
@@ -423,6 +494,12 @@ export function SingPractice({
     restart();
     setActive(true);
     await voice.start();
+    // Sin micro (no hay ninguno, o está ocupado) no se empieza: si no, la canción sonaba sin bola y todo quedaba
+    // bloqueado hasta pulsar ■. El aviso de por qué queda debajo.
+    if (!voice.isListening()) {
+      setActive(false);
+      return;
+    }
     // Cantando juntos: el segundo móvil si lo hay; si no, el sonido del PC (donde llega tu amigo por Discord).
     if (phoneOf(2)) await friend.start(phoneMics.stream(2));
     else if (duet) await friend.start();
@@ -450,8 +527,7 @@ export function SingPractice({
     let raf = 0;
     let lastHud = 0;
     let lastFrame = performance.now();
-    const glow: Record<string, HTMLCanvasElement> = {};
-    const glowOf = (c: string) => (glow[c] ??= makeGlow(c));
+    const glowOf = (c: string) => (GLOW_CACHE[c] ??= makeGlow(c));
     /** Fondo de estrellas: posición (0-1) y profundidad (las cercanas brillan más y van más rápido). */
     let bgCache: HTMLCanvasElement | null = null;
     const gradCache = new Map<string, CanvasGradient>();
@@ -470,6 +546,9 @@ export function SingPractice({
     let wordsLine: Element | null = null;
     let wordEls: { el: HTMLElement; s: number; e: number; last: number }[] = [];
     let fontFamily = '';
+    /** El primer fotograma pinta, invisibles, todos los textos, brillos y la viñeta de la racha: así se crean y se suben
+        a la tarjeta gráfica al empezar, no en mitad de la canción al llegar a 10 seguidas (medido: parón de ~300 ms). */
+    let warmFrame = true;
     const stars = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), z: 0.15 + Math.random() * 0.85 }));
     /** Cuándo empezó la última nota (el láser y el horizonte destellan con ella). */
     let beatFlash = 0;
@@ -484,7 +563,6 @@ export function SingPractice({
     let fever = 0;
     let lastTier = 0;
     const banners: { text: string; born: number; sub: string }[] = [];
-    let vignette: HTMLCanvasElement | null = null;
     const TIERS: [number, string, string][] = [
       [10, '¡En racha!', '10 notas seguidas'],
       [25, '¡Imparable!', '25 notas seguidas'],
@@ -520,6 +598,66 @@ export function SingPractice({
         particles.current.push({ x: bx, y: by, vx: Math.cos(th) * sp, vy: Math.sin(th) * sp, life: 1, decay: 0.9, size: 1.6, color: '#fff3c4' });
       }
       rings.current.push({ x: bx, y: by, age: 0, color: '#f7f5f0' });
+    };
+
+    /* Textos como imágenes: cada texto (fuente + color) se pinta UNA vez en un lienzo aparte y luego solo se copia,
+       escalado. Antes el aviso de racha, los «300» y el combo se escribían con un tamaño de letra distinto en cada
+       fotograma (el rebote): la tarjeta gráfica tenía que volver a dibujar y subir cada letra en cada tamaño, y con
+       la racha (aviso + fiebre) caían fotogramas de 75-350 ms con el hilo principal casi parado (medido). */
+    const sprites = SPRITE_CACHE;
+    const SPRITE_PAD = 4;
+    const textSprite = (text: string, font: string, color: string): Sprite => {
+      const key = `${font}|${color}|${text}`;
+      let s = sprites.get(key);
+      if (s) return s;
+      if (sprites.size > 160) sprites.clear();
+      const c = document.createElement('canvas');
+      const g = c.getContext('2d')!;
+      g.font = font;
+      const m = g.measureText(text);
+      const asc = Math.ceil(m.actualBoundingBoxAscent) + SPRITE_PAD;
+      const w = Math.ceil(m.width) + SPRITE_PAD * 2;
+      const h = asc + Math.ceil(m.actualBoundingBoxDescent) + SPRITE_PAD;
+      // A más resolución que la pantalla: el rebote lo agranda hasta ×1,25 sin verse borroso.
+      const R = Math.min(2, window.devicePixelRatio || 1) * 1.3;
+      c.width = Math.ceil(w * R);
+      c.height = Math.ceil(h * R);
+      g.scale(R, R);
+      g.font = font;
+      g.fillStyle = color;
+      g.textBaseline = 'alphabetic';
+      g.fillText(text, SPRITE_PAD, asc);
+      s = { c, w, h, asc };
+      sprites.set(key, s);
+      return s;
+    };
+    /** Copia un texto ya pintado: (x, y) es la línea base, como fillText; `align` como textAlign. */
+    const drawText = (c2: CanvasRenderingContext2D, s: Sprite, x: number, y: number, scale = 1, align: 'left' | 'center' = 'left') => {
+      const w = s.w * scale;
+      const left = align === 'center' ? x - w / 2 : x - SPRITE_PAD * scale;
+      c2.drawImage(s.c, left, y - s.asc * scale, w, s.h * scale);
+    };
+
+    /** Un acierto (300/100/50): sube la racha y, al pasar de 10/25/50/100, el aviso grande y los fuegos. */
+    const onHit = (g: number, jx: number, jy: number, nowMs: number) => {
+      const O = osu.current;
+      O.combo++;
+      O.best = Math.max(O.best, O.combo);
+      const tier = TIERS.filter(([n]) => O.combo >= n).length;
+      if (tier > lastTier) {
+        lastTier = tier;
+        const [, text, sub] = TIERS[tier - 1]!;
+        banners.push({ text, sub, born: nowMs });
+        rings.current.push({ x: jx, y: jy, age: 0, color: '#a7e5d3' });
+        butterfly(jx, jy, 34, 230);
+      }
+      O.comboAt = nowMs;
+      O.hp = Math.min(1, O.hp + (g === 300 ? 0.07 : g === 100 ? 0.04 : 0.015));
+      hitFx.current.push({ x: jx, y: jy, born: nowMs, color: JUDGE_COLOR[g]! });
+    };
+    // Diagnóstico (solo con «imelody.debug» = 1): simular aciertos para medir los avisos de racha y la fiebre.
+    if (debugOn) (window as unknown as { __imelodyHit?: (n: number) => void }).__imelodyHit = (n) => {
+      for (let k = 0; k < n; k++) onHit(300, 400, 200, performance.now());
     };
 
     const draw = (nowMs: number) => {
@@ -587,12 +725,24 @@ export function SingPractice({
         const sni = noteAt(line, sref);
         const snote = sni >= 0 ? line[sni]! : null;
         // Antes de mover la bola: ¿estaba sobre la barra? (así se rellena la nota acertada, como se ve).
-        const onBar = !!snote && v.y !== null && Math.abs(v.y - snote[2]) < 1;
+        // (Saliendo ya hacia la siguiente, a propósito, también cuenta.)
+        const onBar = !!snote && v.y !== null && (Math.abs(v.y - snote[2]) < 1 || v.antic > 0.02);
         // Notas de adorno muy cortas (< 0,2 s): la bola no baja/sube a por ellas (hacía una «V»); se desliza hacia la
         // siguiente nota larga. Se siguen puntuando igual.
         const longNote = snote && snote[1] - snote[0] >= 0.2 ? snote : null;
         const next = longNote ? null : line.find((n) => n[0] > sref && n[1] - n[0] >= 0.2) ?? line.find((n) => n[1] > sref);
+        // La nota larga que viene, para salir hacia ella con tiempo (como mucho el 60 % del tramo desde que empezó la
+        // nota actual o terminó la anterior: la nota de ahora se ve un rato antes de irse).
+        const upcoming = line.find((n) => n[0] > sref && n[1] - n[0] >= 0.2);
+        let fromEdge = longNote ? longNote[0] : sref - 1;
+        if (!longNote) for (const n of line) {
+          if (n[0] > sref) break;
+          if (n[1] <= sref) fromEdge = n[1];
+        }
         v.update({
+          next: upcoming
+            ? { midi: upcoming[2] + (S.key === 'friend' ? -0.6 : 0), inMs: (upcoming[0] - sref) * 1000, maxLeadMs: Math.max(0, (upcoming[0] - fromEdge) * 600) }
+            : null,
           nowMs,
           dt,
           follow: S.follow,
@@ -634,7 +784,9 @@ export function SingPractice({
         if (raw === null || !active) F = null;
         else if (!F) F = { a: raw, b: raw };
         else {
-          const k = 1 - Math.exp(-dt / 0.07);
+          // 0,11 s (antes 0,07): ondas más redondas, picos de curvatura de la estela −35-40 % (simulador). La bola no
+          // se retrasa: solo lo ya dibujado; el último tramo se funde con ella (0,22 s, abajo).
+          const k = 1 - Math.exp(-dt / 0.11);
           F.a += (raw - F.a) * k;
           F.b += (F.a - F.b) * k;
         }
@@ -669,7 +821,7 @@ export function SingPractice({
           L.lastAt = nowMs;
           const me = singers[0]!;
           const r2 = (n: number | null | undefined) => (n === null || n === undefined ? null : Math.round(n * 100) / 100);
-          L.trace.push([r2(pos), r2(me.follow.last.midi), r2(me.ball.y), r2(me.ball.pitch), line[noteAt(line, pos - meLat)]?.[2] ?? null, me.ball.hit ? 1 : 0, me.voiced ? 1 : 0, L.lastRaw, L.lastBlocked ? 1 : 0, Math.round(L.lastLevel)]);
+          L.trace.push([r2(pos), r2(me.follow.last.midi), r2(me.ball.y), r2(me.ball.pitch), line[noteAt(line, pos - meLat)]?.[2] ?? null, me.ball.hit ? 1 : 0, me.voiced ? 1 : 0, L.lastRaw, L.lastBlocked ? 1 : 0, Math.round(L.lastLevel), L.lastRef]);
         }
       }
       // Diagnóstico (solo con localStorage «imelody.debug» = 1): para medir desde fuera el retraso y si
@@ -845,19 +997,7 @@ export function SingPractice({
             const jy = yOf(m) - barH;
             judges.current.push({ g, x: jx, y: jy, born: nowMs });
             if (g > 0) {
-              O.combo++;
-              O.best = Math.max(O.best, O.combo);
-              const tier = TIERS.filter(([n]) => O.combo >= n).length;
-              if (tier > lastTier) {
-                lastTier = tier;
-                const [, text, sub] = TIERS[tier - 1]!;
-                banners.push({ text, sub, born: nowMs });
-                rings.current.push({ x: jx, y: yOf(m), age: 0, color: '#a7e5d3' });
-                butterfly(jx, yOf(m), 34, 230);
-              }
-              O.comboAt = nowMs;
-              O.hp = Math.min(1, O.hp + (g === 300 ? 0.07 : g === 100 ? 0.04 : 0.015));
-              hitFx.current.push({ x: jx, y: yOf(m), born: nowMs, color: JUDGE_COLOR[g]! });
+              onHit(g, jx, yOf(m), nowMs);
             } else {
               if (O.combo >= 5) {
                 O.broken = O.combo;
@@ -910,11 +1050,7 @@ export function SingPractice({
           const pop = a < 0.08 ? 0.6 + (a / 0.08) * 0.65 : a < 0.18 ? 1.25 - ((a - 0.08) / 0.1) * 0.25 : 1;
           const shake = j.g === 0 ? Math.sin(a * 70) * 4 * (1 - a) : 0;
           ctx.globalAlpha = a < 0.6 ? 1 : 1 - (a - 0.6) / 0.4;
-          ctx.fillStyle = JUDGE_COLOR[j.g]!;
-          /* sin shadowBlur: carísimo por fotograma */
-          ctx.font = `800 ${Math.round(22 * pop)}px ${fontFamily}`;
-          ctx.fillText(j.g === 0 ? '✕' : String(j.g), j.x + shake, j.y - a * 18);
-          /* sin shadowBlur: carísimo por fotograma */
+          drawText(ctx, textSprite(j.g === 0 ? '✕' : String(j.g), `800 22px ${fontFamily}`, JUDGE_COLOR[j.g]!), j.x + shake, j.y - a * 18, pop, 'center');
         }
         ctx.globalAlpha = 1;
         ctx.textAlign = 'left';
@@ -922,23 +1058,13 @@ export function SingPractice({
         if (O.combo > 1 || nowMs - O.breakAt < 500) {
           const since = nowMs - O.comboAt;
           const bounce = since < 140 ? 1 + 0.28 * (1 - since / 140) : 1;
-          ctx.save();
-          ctx.translate(18, bottom - 6);
           if (O.combo > 1) {
-            ctx.scale(bounce, bounce);
-            ctx.fillStyle = '#f5f5f4';
-            /* sin shadowBlur: carísimo por fotograma */
-            ctx.font = `800 36px ${fontFamily}`;
-            ctx.fillText(`×${O.combo}`, 0, 0);
+            drawText(ctx, textSprite(`×${O.combo}`, `800 36px ${fontFamily}`, '#f5f5f4'), 18, bottom - 6, bounce);
           } else {
             const b = (nowMs - O.breakAt) / 500;
             ctx.globalAlpha = 1 - b;
-            ctx.fillStyle = '#ff8a9a';
-            ctx.font = `800 36px ${fontFamily}`;
-            ctx.fillText(`×${O.broken}`, 0, b * 24);
+            drawText(ctx, textSprite(`×${O.broken}`, `800 36px ${fontFamily}`, '#ff8a9a'), 18, bottom - 6 + b * 24);
           }
-          ctx.restore();
-          /* sin shadowBlur: carísimo por fotograma */
           ctx.globalAlpha = 1;
         }
         // Barra de energía arriba, al centro.
@@ -1032,7 +1158,8 @@ export function SingPractice({
         const Q = P.map((p, k) => {
           if (k >= n - 1) return p;
           const age = pos - pts[k]!.time;
-          const w = Math.min(1, Math.max(0, age / 0.12));
+          // 0,22 s: lo que va retrasada la estela con su suavizado (dos etapas de 0,11 s), para que salga de la bola sin codo.
+          const w = Math.min(1, Math.max(0, age / 0.22));
           const e = w * w * (3 - 2 * w);
           return { ...p, y: ballY + (p.y - ballY) * e };
         });
@@ -1067,7 +1194,8 @@ export function SingPractice({
           NX[i] = -dy / len;
           NY[i] = dx / len;
           const t = i / Math.max(1, m - 1);
-          TH[i] = 0.22 + 0.78 * Math.pow(t, 1.35);
+          // La cola, al 45 % (antes 22 %: «tan delgada parece mal hecha», el usuario).
+          TH[i] = 0.45 + 0.55 * Math.pow(t, 1.2);
         }
         /** Una cinta rellena de anchura variable (el canvas no varía el grosor de una línea a lo largo del trazo). */
         const ribbon = (width: number) => {
@@ -1095,14 +1223,15 @@ export function SingPractice({
         const neon = S.miss;
         ctx.globalCompositeOperation = 'lighter';
         ctx.fillStyle = fadeOf(neon, 0.12);
-        ribbon(26);
+        // Más gruesa (núcleo 10 px, antes 6,5): el usuario la veía demasiado fina.
+        ribbon(36);
         ctx.fillStyle = fadeOf(neon, 0.3);
-        ribbon(13);
+        ribbon(19);
         ctx.globalCompositeOperation = 'source-over';
         ctx.fillStyle = fadeOf(neon, 0.95);
-        ribbon(6.5);
+        ribbon(10);
         ctx.fillStyle = fadeOf('#ffffff', 0.92);
-        ribbon(2.4);
+        ribbon(3.6);
         ctx.globalAlpha = 1;
       }
 
@@ -1195,13 +1324,15 @@ export function SingPractice({
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
 
-      if (fever > 0.02) {
-        if (!vignette || vignette.width !== canvas.width || vignette.height !== canvas.height) {
-          vignette = document.createElement('canvas');
-          vignette.width = canvas.width;
-          vignette.height = canvas.height;
+      if (fever > 0.02 || warmFrame) {
+        // A un cuarto de resolución (es un degradado suave: no se nota) y estirada al dibujarla.
+        let vignette = VIGNETTE.c;
+        if (!vignette || vignette.width !== Math.ceil(canvas.width / 4) || vignette.height !== Math.ceil(canvas.height / 4)) {
+          vignette = VIGNETTE.c = document.createElement('canvas');
+          vignette.width = Math.ceil(canvas.width / 4);
+          vignette.height = Math.ceil(canvas.height / 4);
           const g = vignette.getContext('2d')!;
-          g.scale(dpr, dpr);
+          g.scale(dpr / 4, dpr / 4);
           const rad = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
           rad.addColorStop(0, 'rgba(56,217,255,0)');
           rad.addColorStop(0.7, 'rgba(56,217,255,0.18)');
@@ -1211,9 +1342,9 @@ export function SingPractice({
         }
         const beat = 0.75 + 0.25 * Math.max(0, 1 - (nowMs - beatFlash) / 300);
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = fever * 0.55 * beat;
+        ctx.globalAlpha = fever > 0.02 ? fever * 0.55 * beat : 0.004;
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.drawImage(vignette, 0, 0);
+        ctx.drawImage(vignette, 0, 0, canvas.width, canvas.height);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = 'source-over';
@@ -1231,20 +1362,29 @@ export function SingPractice({
         ctx.translate(W / 2, top + (bottom - top) * 0.32 - Math.max(0, age - 0.6) * 60);
         ctx.scale(sc, sc);
         ctx.globalAlpha = age < 0.7 ? 1 : 1 - (age - 0.7) / 0.3;
-        ctx.textAlign = 'center';
         ctx.globalCompositeOperation = 'lighter';
         ctx.drawImage(glowOf('#38d9ff'), -220, -70, 440, 120);
         ctx.globalCompositeOperation = 'source-over';
-        ctx.fillStyle = '#ffffff';
-        ctx.font = `800 52px ${fontFamily}`;
-        ctx.fillText(b.text, 0, 0);
-        ctx.fillStyle = '#a7e5d3';
-        ctx.font = `700 16px ${fontFamily}`;
-        ctx.fillText(b.sub.toUpperCase(), 0, 28);
+        drawText(ctx, textSprite(b.text, `800 52px ${fontFamily}`, '#ffffff'), 0, 0, 1, 'center');
+        drawText(ctx, textSprite(b.sub.toUpperCase(), `700 16px ${fontFamily}`, '#a7e5d3'), 0, 28, 1, 'center');
         ctx.restore();
       }
       ctx.globalAlpha = 1;
       ctx.textAlign = 'left';
+      if (warmFrame && fontFamily) {
+        warmFrame = false;
+        for (const f of ['800 52px', '700 16px', '800 22px', '800 36px', '700 34px']) void document.fonts?.load(`${f} ${fontFamily}`).catch(() => {});
+        ctx.globalAlpha = 0.004;
+        for (const [, text, sub] of TIERS) {
+          drawText(ctx, textSprite(text, `800 52px ${fontFamily}`, '#ffffff'), W / 2, H / 2, 1, 'center');
+          drawText(ctx, textSprite(sub.toUpperCase(), `700 16px ${fontFamily}`, '#a7e5d3'), W / 2, H / 2, 1, 'center');
+        }
+        for (const g of [300, 100, 50, 0]) drawText(ctx, textSprite(g === 0 ? '✕' : String(g), `800 22px ${fontFamily}`, JUDGE_COLOR[g]!), W / 2, H / 2, 1, 'center');
+        for (let n = 2; n <= 40; n++) drawText(ctx, textSprite(`×${n}`, `800 36px ${fontFamily}`, '#f5f5f4'), 18, H / 2);
+        for (const r of Object.keys(RATING_LABEL) as (keyof typeof RATING_LABEL)[]) drawText(ctx, textSprite(RATING_LABEL[r], `700 34px ${fontFamily}`, RATING_COLOR[r]!), W / 2, H / 2, 1, 'center');
+        for (const c of ['#38d9ff', '#f3efe8', '#e7e5e4', ...BURST_COLORS]) ctx.drawImage(glowOf(c), W / 2, H / 2, 64, 64);
+        ctx.globalAlpha = 1;
+      }
       // Barra de progreso de la canción (arriba del todo): las frases como tramos y dónde vas.
       if (line.length) {
         const s0 = line[0]![0];
@@ -1266,10 +1406,7 @@ export function SingPractice({
         const age = (nowMs - p.born) / 1500;
         const pop = age < 0.15 ? 0.7 + (age / 0.15) * 0.3 : 1;
         ctx.globalAlpha = 1 - age * age;
-        ctx.fillStyle = p.color;
-        ctx.font = `700 ${Math.round(34 * pop)}px ${fontFamily}`;
-        ctx.textAlign = 'center';
-        ctx.fillText(p.text, W * 0.62, top + 60 + (p.row ?? 0) * 44 - age * 30);
+        drawText(ctx, textSprite(p.text, `700 34px ${fontFamily}`, p.color), W * 0.62, top + 60 + (p.row ?? 0) * 44 - age * 30, pop, 'center');
       }
       ctx.globalAlpha = 1;
       ctx.textAlign = 'left';
@@ -1411,10 +1548,11 @@ export function SingPractice({
             <span className="sing-label">Dificultad</span>
             <div className="seg sing-seg" role="group" aria-label="Dificultad">
               {(Object.keys(SING_LEVEL_LABEL) as SingLevel[]).map((l) => (
-                <button key={l} className={level === l ? 'active' : ''} onClick={() => setLevel(l)}>{SING_LEVEL_LABEL[l]}</button>
+                // Cambiarla cantando reiniciaba la puntuación a media canción: se elige antes de empezar.
+                <button key={l} className={level === l ? 'active' : ''} onClick={() => setLevel(l)} disabled={active} title={active ? 'Termina la canción (■) para cambiarla' : undefined}>{SING_LEVEL_LABEL[l]}</button>
               ))}
             </div>
-            <span className="sing-hint">{level === 'facil' ? 'Te da por buena la nota con un semitono de margen.' : level === 'media' ? 'Margen de 60 cents: un poco de exigencia.' : 'Margen de 35 cents: hay que clavar la nota.'}</span>
+            <span className="sing-hint">{active ? 'Cantando: la dificultad se cambia al terminar (■).' : level === 'facil' ? 'Te da por buena la nota con un semitono de margen.' : level === 'media' ? 'Margen de 60 cents: un poco de exigencia.' : 'Margen de 35 cents: hay que clavar la nota.'}</span>
           </div>
           <div className="sing-field">
             <span className="sing-label">Voz original</span>
@@ -1455,6 +1593,7 @@ export function SingPractice({
                 className={`sing-mode ${singMode === m ? 'on' : ''}`}
                 onClick={() => void chooseMode(m)}
                 disabled={active}
+                title={active ? 'Termina la canción (■) para cambiarlo' : undefined}
               >
                 <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
                 <span className="sing-mode-title">{title}</span>
@@ -1465,10 +1604,12 @@ export function SingPractice({
           {singMode === 'discord' && (
             <label className="sing-field sing-lag" title="Lo que tarda la llamada: tu amigo canta lo que oye con retraso. Si sus notas siempre salen tarde, súbelo.">
               <span className="sing-label">Retraso de la llamada · {Math.round(friendLatency * 1000)} ms</span>
-              <input type="range" min={0} max={0.8} step={0.05} value={friendLatency} onChange={(e) => setFriendLatency(Number(e.target.value))} />
+              <input type="range" min={0} max={0.8} step={0.05} value={friendLatency} onChange={(e) => setFriendLatency(Number(e.target.value))} disabled={active} />
               <span className="sing-hint">Los dos con auriculares, para que cada voz vaya a su bola.</span>
             </label>
           )}
+          {active && <span className="sing-hint">Cantando: para cambiar con quién cantas, termina la canción (■).</span>}
+          {roomError && <span className="sing-hint sing-hint-warn">{roomError}</span>}
           {singMode === 'phones' && <span className="sing-hint">Abajo tienes el código QR para conectar el móvil.</span>}
         </section>
 
@@ -1489,11 +1630,25 @@ export function SingPractice({
             <>
               <label className="sing-field">
                 <span className="sing-label">Interfaz de audio</span>
-                <select className="sing-select" value={voice.deviceLabel} onChange={(e) => voice.setDevice(e.target.value)} disabled={active}>
-                  <option value="">La predeterminada</option>
+                <select className="sing-select" value={voice.deviceLabel} onChange={(e) => voice.setDevice(e.target.value)}>
+                  <option value="">Automática (el mejor micro que haya)</option>
                   {voice.devices.map((d) => <option key={d.id} value={d.label}>{d.label}</option>)}
+                  {voice.deviceLabel && !voice.devices.some((d) => d.label === voice.deviceLabel) && (
+                    <option value={voice.deviceLabel}>{voice.deviceLabel} · desconectada</option>
+                  )}
                 </select>
               </label>
+              {voice.deviceLabel && !voice.devices.some((d) => d.label === voice.deviceLabel) ? (
+                <p className="sing-hint">
+                  <b>{voice.deviceLabel}</b> no está conectada: se canta con <b>{voice.using ?? meters.label ?? 'el mejor micro que haya'}</b>. Al enchufarla, se cambia sola.
+                </p>
+              ) : (
+                !voice.deviceLabel && (voice.using ?? meters.label) && (
+                  <p className="sing-hint">
+                    Se usa <b>{voice.using ?? meters.label}</b>.
+                  </p>
+                )
+              )}
               <div className="sing-field">
                 <span className="sing-label">Entrada · habla o canta y mira cuál se mueve</span>
                 <div className="seg sing-seg" role="group" aria-label="Entrada">
@@ -1509,7 +1664,6 @@ export function SingPractice({
                       type="button"
                       className={`sing-input ${String(voice.channel) === v ? 'active' : ''}`}
                       onClick={() => voice.setChannel(v === 'auto' ? 'auto' : (Number(v) as 0 | 1))}
-                      disabled={active}
                     >
                       {label}
                       <span className="in-meter" aria-hidden>
@@ -1518,15 +1672,21 @@ export function SingPractice({
                     </button>
                   ))}
                 </div>
-                {!meters.stereo && <span className="sing-hint">Windows da esta interfaz en mono: las dos entradas llegan mezcladas.</span>}
+                {voice.fallback ? (
+                  <span className="sing-hint">Sin la interfaz se usa la entrada que suene del micro predeterminado.</span>
+                ) : (
+                  !meters.stereo && voice.deviceLabel && <span className="sing-hint">Windows da esta interfaz en mono: las dos entradas llegan mezcladas.</span>
+                )}
               </div>
               <label className="sing-switch" title="Resta del micro lo que suena por los altavoces: se oye sobre todo tu voz">
-                <input type="checkbox" checked={voice.echo} onChange={(e) => voice.setEcho(e.target.checked)} disabled={active} />
+                <input type="checkbox" checked={voice.echo} onChange={(e) => voice.setEcho(e.target.checked)} />
                 <span className="sing-switch-track" aria-hidden />
                 <span>Quitar la música del micro</span>
               </label>
               <span className="sing-hint">
-                {voice.echo
+                {voice.echo && (!voice.deviceLabel || voice.fallback)
+                  ? 'Resta del micro lo que suena por los altavoces: con el micro del portátil, déjalo encendido.'
+                  : voice.echo
                   ? 'Windows junta las dos entradas de la interfaz: baja la ganancia de la entrada 2 si tienes algo conectado.'
                   : 'Mejor con auriculares: si la canción sale por los altavoces, el micro la oye.'}
               </span>
@@ -1602,6 +1762,11 @@ export function SingPractice({
         onName={setPcName}
       />
       {voice.error && <p className="notice-warn">{voice.error}</p>}
+      {voice.leaky && !voice.error && (
+        <p className="notice-warn">
+          El micro está oyendo la canción por los altavoces: la bola la filtra, pero puede perder alguna nota tuya. Con <b>auriculares</b> te sigue solo a ti.
+        </p>
+      )}
       {duet && friend.error && <p className="notice-warn">{friend.error}</p>}
       {duet && friend.listening && (
         <div className="sing-duet-meter" title="Lo que llega del sonido del PC (tu amigo), ya sin la canción">

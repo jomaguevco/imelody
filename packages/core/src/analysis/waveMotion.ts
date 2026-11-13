@@ -24,6 +24,11 @@ export class WaveMotion {
     private readonly w2 = 34,
     /** Velocidad máxima (semitonos/s): un salto de una octava tarda al menos ~0,25 s. */
     private readonly vmax = 48,
+    /**
+     * Tope de velocidad SUAVE (tanh) en vez de cortar en seco: al llegar al tope cortando, la velocidad dejaba de
+     * crecer de golpe y la estela hacía una esquina (lo que el usuario veía como «cambios bruscos en la cabeza»).
+     */
+    private readonly softCap = false,
   ) {}
 
   /** Coloca la bola sin movimiento (al aparecer). */
@@ -52,7 +57,8 @@ export class WaveMotion {
       this.u += this.uv * h;
       this.v += (w2 * w2 * (this.u - this.y!) - 2 * w2 * this.v) * h;
       const vmax = this.vmax * firm;
-      if (this.v > vmax) this.v = vmax;
+      if (this.softCap) this.v = vmax * Math.tanh(this.v / vmax);
+      else if (this.v > vmax) this.v = vmax;
       else if (this.v < -vmax) this.v = -vmax;
       this.y! += this.v * h;
     }

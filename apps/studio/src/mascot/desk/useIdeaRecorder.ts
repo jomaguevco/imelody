@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { analyzeFrame, candidateToChord, chordSymbol, recommendedFrameSize, soloNote, toMidi, voicing, type ListenInstrument } from '@imelody/core';
-import { encodePcm16Wav } from '@imelody/audio';
+import { encodePcm16Wav, pickWorkingAudioInput } from '@imelody/audio';
 import { logPractice } from './practice';
 
 export interface IdeaNote {
@@ -58,11 +58,10 @@ export function useIdeaRecorder(instrument: ListenInstrument) {
     setError(null);
     setIdea(null);
     try {
-      const label = read('imelody.listen.device');
-      const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
-      const device = devices.find((d) => d.label === label);
+      // La interfaz elegida o, sin ella, el mejor micro de verdad (no uno virtual y mudo como Iriun).
+      const device = await pickWorkingAudioInput(read('imelody.listen.device'));
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { deviceId: device ? { exact: device.deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 2 } },
+        audio: { deviceId: device.id ? { exact: device.id } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 2 } },
       });
       const ctx = new AudioContext();
       const sr = ctx.sampleRate;
