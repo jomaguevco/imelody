@@ -40,9 +40,13 @@ export interface MascotGLParams {
   groundY: number;
   shadowScale: number;
   shadowAlpha: number;
-  /** Cejas: tipo (0 sorpresa, 1 preocupación, 2 concentración) y cuánto. */
+  /** Cejas: tipo (0 sorpresa, 1 preocupación, 2 concentración, 3 enfado) y cuánto. */
   browKind: number;
   brow: number;
+  /** El huevo (en vez de Dyli): [activo 0/1, grieta 0-1, se parte 0-1]. */
+  egg?: [number, number, number];
+  /** Emociones en el cuerpo: [enfado 0-1 (se pone rojo), llanto 0-1 (lágrimas 3D), fase de las lágrimas 0-1]. */
+  mood?: [number, number, number];
 }
 
 const VS = `#version 300 es
@@ -71,6 +75,8 @@ uniform vec2 uCrest;
 uniform float uAura;
 uniform vec3 uShadow;
 uniform vec2 uBrow;
+uniform vec3 uEgg;
+uniform vec3 uMood;
 
 mat3 rotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
 mat3 rotX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
@@ -128,8 +134,68 @@ vec2 sdBezier(vec2 pos, vec2 A, vec2 B, vec2 C) {
   return vec2(sqrt(res), t);
 }
 
-// Escena: x = distancia, y = material (1 cuerpo, 2 rojo: pico y cresta).
-vec2 map(vec3 p) {
+// --- El huevo (cuando Dyli está en el otro lado): mismo motor, misma luz. ---
+float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+// Forma de huevo: más estrecho arriba (el radio horizontal se encoge al subir).
+float eggSDF(vec3 p) {
+  float k = 1.0 + 0.17 * p.y;
+  vec3 q = vec3(p.x * k / 0.9, p.y / 1.2, p.z * k / 0.9);
+  return (length(q) - 1.0) * 0.8;
+}
+// La grieta: un zigzag alrededor del ecuador (7 dientes), un poco por encima del medio.
+float zigY(vec3 p) {
+  float th = atan(p.x, p.z);
+  float tri = abs(fract(th * 7.0 / 6.2831853) * 2.0 - 1.0) * 2.0 - 1.0;
+  return 0.08 + 0.085 * tri;
+}
+float topScale() { return max(1.0 - smoothstep(0.3, 0.85, uEgg.z), 0.02); }
+// La mitad de abajo se hunde en el suelo al final, cuando Dyli ya está fuera (si no, desaparecía de golpe).
+// Se encoge hacia el centro de Dyli: queda escondida DENTRO de su cuerpo y se quita sin que se vea (encogiéndose hacia
+// el suelo asomaba por fuera del cuerpo y dejaba una mancha al final).
+float botScale() { return 1.0 - 0.18 * smoothstep(0.55, 0.88, uEgg.z); }
+vec3 eggBot(vec3 p) { vec3 g = vec3(0.0, -0.16, 0.0); return (p - g) / botScale() + g; }
+vec3 eggTop(vec3 p) {
+  // La mitad de arriba: sube, se aparta y gira al partirse.
+  float s = uEgg.z;
+  // Sube poco y se va hacia un lado girando (subiendo mucho se salía por arriba del lienzo y se veía cortada).
+  p -= vec3(0.6, 1.05, 0.3) * s;
+  p.xy = rot2(1.7 * s) * p.xy;
+  p.yz = rot2(-0.5 * s) * p.yz;
+  // Se encoge al irse: así no se sale del lienzo (antes se veía cortada por la derecha).
+  return p / topScale();
+}
+vec2 eggMap(vec3 p) {
+  vec3 q = p / vec3(uSquash.x, uSquash.y, uSquash.x);
+  float sc = min(uSquash.x, uSquash.y);
+  if (uEgg.z <= 0.0) return vec2(eggSDF(q) * sc, 4.0);
+  // Partido: dos cáscaras huecas (grosor 0,05), cortadas por la grieta.
+  vec3 qb = eggBot(q);
+  float eb = eggSDF(qb);
+  float bottom = max(max(eb, -(eb + 0.07)), qb.y - zigY(qb)) * botScale();
+  vec3 qt = eggTop(q);
+  float et = eggSDF(qt);
+  float top = max(max(et, -(et + 0.07)), zigY(qt) - qt.y) * topScale();
+  // Ya diminuta: fuera del todo (si no, quedaba un puntito blanco).
+  if (topScale() < 0.06) top = 1e3;
+  return top < bottom ? vec2(top * sc, 5.0) : vec2(bottom * sc, 4.0);
+}
+
+// Lágrimas (llorar): dos gotas que bajan por las mejillas, en el espacio de la cara (se curvan con ella).
+float tearSDF(vec3 p, float side, float phase) {
+  float v = mix(-0.12, -0.62, phase);
+  float u = side * mix(0.33, 0.38, phase);
+  vec3 c = faceM * (vec3(sin(u) * cos(v), sin(v), cos(u) * cos(v)) * 1.035);
+  float r = 0.072 * (1.0 - 0.3 * phase) * uMood.y;
+  vec3 d = p - c;
+  d.y *= 0.82; // un poco alargada, como una gota
+  return length(d) - r;
+}
+
+// Escena: x = distancia, y = material (1 cuerpo, 2 rojo: pico y cresta, 3 lágrima, 4 cáscara del huevo).
+// El pollito dentro del huevo al partirse: sale de la mitad de abajo creciendo hasta su sitio y tamaño normales.
+vec3 chickOff = vec3(0.0);
+float chickSc = 1.0;
+vec2 dyliMap(vec3 p) {
   vec3 q = p / vec3(uSquash.x, uSquash.y, uSquash.x);
   float s = min(uSquash.x, uSquash.y);
   float body = (length(q) - 1.0) * s;
@@ -168,7 +234,31 @@ vec2 map(vec3 p) {
   float crest = min(c1, c2) * s;
 #endif
   float red = min(beak, crest);
-  return red < body ? vec2(red, 2.0) : vec2(body, 1.0);
+  vec2 res = red < body ? vec2(red, 2.0) : vec2(body, 1.0);
+  if (uMood.y > 0.02) {
+    float ph = uMood.z;
+    float tear = min(tearSDF(q, -1.0, ph), tearSDF(q, 1.0, fract(ph + 0.45))) * s;
+    if (tear < res.x) res = vec2(tear, 3.0);
+  }
+  return res;
+}
+
+vec2 map(vec3 p) {
+  if (uEgg.x > 0.5) {
+    if (uEgg.z > 0.9) {
+      vec2 d = dyliMap((p - chickOff) / chickSc);
+      d.x *= chickSc;
+      return d;
+    }
+    vec2 e = eggMap(p);
+    if (uEgg.z > 0.0) {
+      vec2 d = dyliMap((p - chickOff) / chickSc);
+      d.x *= chickSc;
+      if (d.x < e.x) return d;
+    }
+    return e;
+  }
+  return dyliMap(p);
 }
 
 vec3 calcNormal(vec3 p) {
@@ -243,6 +333,13 @@ void main() {
   float px = 1.0 / uR;
   faceM = rotY(uLook.x) * rotX(uLook.y);
   faceInv = transpose(faceM);
+  {
+    float e = clamp(uEgg.z, 0.0, 1.0);
+    float k = e * e * (3.0 - 2.0 * e);
+    chickSc = mix(0.55, 1.0, smoothstep(0.25, 0.9, e));
+    // Termina donde se dibuja Dyli normalmente (0,16 más abajo que el centro del huevo): sin salto al cambiar.
+    chickOff = vec3(0.0, mix(-0.5, -0.16, k), 0.0);
+  }
 
   // Fondo: sombra en el suelo y aura (premultiplicados).
   vec4 bg = vec4(0.0);
@@ -266,18 +363,18 @@ void main() {
   }
 
   // Fuera de la caja que contiene a Dyli (cuerpo + cresta): solo el fondo.
-  if (length(p2 - vec2(0.05, 0.25)) > 1.75 * max(uSquash.x, uSquash.y)) { outColor = bg; return; }
+  if (uEgg.x < 0.5 && length(p2 - vec2(0.05, 0.25)) > 1.75 * max(uSquash.x, uSquash.y)) { outColor = bg; return; }
 
   vec3 ro = vec3(p2, 3.0);
   vec3 rd = vec3(0.0, 0.0, -1.0);
   float t = 0.0;
   float dmin = 1e9;
   vec2 hit = vec2(-1.0);
-  for (int i = 0; i < 64; i++) {
+  for (int i = 0; i < 80; i++) {
     vec2 h = map(ro + rd * t);
     dmin = min(dmin, h.x);
     if (h.x < 0.0008) { hit = vec2(t, h.y); break; }
-    t += h.x;
+    t += h.x * (uEgg.x > 0.5 ? 0.8 : 1.0);
     if (t > 6.0) break;
   }
   if (hit.x < 0.0) {
@@ -292,12 +389,35 @@ void main() {
   float mat = hit.y;
 
   // Material base.
-  vec3 albedo = mat > 1.5 ? vec3(0.80, 0.07, 0.13) : vec3(0.86, 0.84, 0.80);
-  float gloss = mat > 1.5 ? 70.0 : 34.0;
-  float coat = 1.0;
+  vec3 albedo = mat > 3.5 ? vec3(0.93, 0.91, 0.87) : mat > 2.5 ? vec3(0.62, 0.8, 0.95) : mat > 1.5 ? vec3(0.80, 0.07, 0.13) : vec3(0.86, 0.84, 0.80);
+  float gloss = mat > 3.5 ? 55.0 : mat > 2.5 ? 140.0 : mat > 1.5 ? 70.0 : 34.0;
+  float coat = mat > 2.5 && mat < 3.5 ? 2.2 : 1.0;
   vec3 emit = vec3(0.0);
-  if (mat < 1.5) {
+  if (mat > 3.5) {
+    // Cáscara: perla con motitas muy finas (como un huevo de verdad) y, si está partida, el interior más cremoso.
     vec3 q = pos / vec3(uSquash.x, uSquash.y, uSquash.x);
+    bool top = mat > 4.5;
+    vec3 lq = top ? eggTop(q) : uEgg.z > 0.0 ? eggBot(q) : q;
+    float inner = step(eggSDF(lq), -0.02);
+    float sp = hash3(floor(lq * 38.0));
+    albedo *= 1.0 - 0.07 * step(0.93, sp) - 0.03 * hash3(floor(lq * 9.0));
+    albedo = mix(albedo, vec3(0.97, 0.93, 0.84) * 0.8, inner);
+    // La grieta, creciendo alrededor desde delante (antes de partirse).
+    if (uEgg.y > 0.0 && uEgg.z <= 0.0) {
+      float th = abs(atan(lq.x, lq.z));
+      float reach = smoothstep(th - 0.25, th, uEgg.y * 3.3);
+      float dc = abs(lq.y - zigY(lq));
+      float line = (1.0 - smoothstep(0.006, 0.016, dc)) * reach;
+      float lip = (1.0 - smoothstep(0.016, 0.03, dc)) * reach;
+      albedo = mix(albedo, albedo * 1.08, lip);
+      albedo = mix(albedo, vec3(0.16, 0.12, 0.1), line);
+      gloss = mix(gloss, 8.0, line);
+    }
+  }
+  if (mat > 2.5 && mat < 3.5) emit += vec3(0.25, 0.35, 0.45) * pow(1.0 - max(dot(n, v), 0.0), 2.0);
+  if (mat < 1.5) {
+    vec3 cpos = uEgg.x > 0.5 ? (pos - chickOff) / chickSc : pos;
+    vec3 q = cpos / vec3(uSquash.x, uSquash.y, uSquash.x);
     vec3 f = normalize(faceInv * q);
     float u = atan(f.x, f.z);
     float vv = asin(clamp(f.y, -1.0, 1.0));
@@ -334,6 +454,7 @@ void main() {
           vec2 inner = vec2(sd * 0.34 - sd * 0.05, uBrow.x < 0.5 ? 0.2 : 0.17);
           vec2 outer = vec2(sd * 0.34 + sd * 0.05, inner.y);
           if (uBrow.x > 0.5 && uBrow.x < 1.5) { inner.y += lift; outer.y -= lift * 0.3; }
+          else if (uBrow.x > 2.5) { inner.y -= lift * 1.9; outer.y += lift * 0.9; }
           else if (uBrow.x > 1.5) { inner.y -= lift * 0.7; outer.y += lift * 0.2; }
           else { inner.y += 0.02; outer.y += 0.02; }
           float b = sdSeg(vec2(u, vv), inner, outer) - 0.014;
@@ -342,6 +463,8 @@ void main() {
         }
       }
     }
+    // Enfado: la cara se pone roja (más arriba, como cuando sube la sangre).
+    if (uMood.x > 0.01) albedo = mix(albedo, vec3(0.93, 0.36, 0.33), uMood.x * (0.35 + 0.35 * smoothstep(-0.4, 0.6, pos.y)));
     // Iridiscencia suave en los bordes (lila a un lado, menta al otro).
     float fr = pow(1.0 - max(dot(n, v), 0.0), 2.0);
     albedo = mix(albedo, albedo * vec3(0.93, 0.9, 1.06), fr * smoothstep(0.2, -0.6, n.x));
@@ -418,10 +541,12 @@ export function createMascotGL(canvas: HTMLCanvasElement): MascotGL | null {
     res: U('uRes'), center: U('uCenter'), R: U('uR'), time: U('uTime'), squash: U('uSquash'), look: U('uLook'),
     eyeStyle: U('uEyeStyle'), eyeVS: U('uEyeVS'), eyeBig: U('uEyeBig'), eyeH: U('uEyeH'), blink: U('uBlink'), sad: U('uSad'),
     happy: U('uHappy'), roll: U('uRoll'), beak: U('uBeakOpen'), crest: U('uCrest'), aura: U('uAura'), shadow: U('uShadow'), brow: U('uBrow'),
+    egg: U('uEgg'), mood: U('uMood'),
   };
   return {
     render(p) {
-      const g = gl!;
+      const g = gl;
+      if (!g) return;
       g.viewport(0, 0, p.size, p.size);
       g.uniform2f(u.res, p.size, p.size);
       g.uniform2f(u.center, p.cx, p.cy);
@@ -442,12 +567,18 @@ export function createMascotGL(canvas: HTMLCanvasElement): MascotGL | null {
       g.uniform1f(u.aura, p.aura);
       g.uniform3f(u.shadow, p.groundY, p.shadowScale, p.shadowAlpha);
       g.uniform2f(u.brow, p.browKind, p.brow);
+      g.uniform3f(u.egg, p.egg?.[0] ?? 0, p.egg?.[1] ?? 0, p.egg?.[2] ?? 0);
+      g.uniform3f(u.mood, p.mood?.[0] ?? 0, p.mood?.[1] ?? 0, p.mood?.[2] ?? 0);
       g.clearColor(0, 0, 0, 0);
       g.clear(g.COLOR_BUFFER_BIT);
       g.drawArrays(g.TRIANGLES, 0, 3);
     },
     dispose() {
-      gl?.getExtension('WEBGL_lose_context')?.loseContext();
+      // Liberar el contexto en el mismo instante en que se quita el lienzo hacía que se viera un fotograma en blanco
+      // (el «recuadro blanco» al salir del huevo): se libera un poco después, cuando ya no está en pantalla.
+      const g = gl;
+      gl = null;
+      window.setTimeout(() => g?.getExtension('WEBGL_lose_context')?.loseContext(), 1000);
     },
   };
 }

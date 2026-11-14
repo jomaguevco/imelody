@@ -29,6 +29,10 @@ import {
   parseEditedNotes,
   suspiciousBars,
   type EditedNotesFile,
+  timedNotesToTabEvents,
+  videoTabEvents,
+  videoTabTuning,
+  type VideoTabFile,
 } from '@imelody/core';
 import { downloadMidi, multitrackToMidi, type MidiTrackSpec } from '@imelody/audio';
 import type { MediaAnalysisResult } from '../mediaAnalysis.worker';
@@ -48,12 +52,12 @@ export type StemNoteState = {
 };
 export type StemNotes = Partial<Record<'guitar' | 'bass' | 'piano' | 'vocals' | 'other' | 'violin', StemNoteState>>;
 
-type InstTab = 'guitar' | 'bass' | 'drums' | 'piano' | 'violin' | 'other' | 'voice';
+type InstTab = 'ukulele' | 'guitar' | 'bass' | 'drums' | 'piano' | 'violin' | 'other' | 'voice';
 /** Cómo se oye la canción mientras se sigue un instrumento. */
 export type MixMode = 'all' | 'solo' | 'without';
-const STEM_OF: Record<InstTab, string> = { guitar: 'guitar', bass: 'bass', drums: 'drums', piano: 'piano', violin: 'other', other: 'other', voice: 'vocals' };
-const INST_NAME: Record<InstTab, string> = { guitar: 'la guitarra', bass: 'el bajo', drums: 'la batería', piano: 'el piano', violin: 'los otros instrumentos (con el violín)', other: 'los otros instrumentos', voice: 'la voz' };
-const TAB_LABEL: Record<InstTab, string> = { guitar: 'Guitarra', bass: 'Bajo', drums: 'Batería', piano: 'Piano / teclado', violin: 'Violín', other: 'Otros instrumentos', voice: 'Voz' };
+const STEM_OF: Record<InstTab, string> = { ukulele: 'mix', guitar: 'guitar', bass: 'bass', drums: 'drums', piano: 'piano', violin: 'other', other: 'other', voice: 'vocals' };
+const INST_NAME: Record<InstTab, string> = { ukulele: 'el ukelele', guitar: 'la guitarra', bass: 'el bajo', drums: 'la batería', piano: 'el piano', violin: 'los otros instrumentos (con el violín)', other: 'los otros instrumentos', voice: 'la voz' };
+const TAB_LABEL: Record<InstTab, string> = { ukulele: 'Ukelele', guitar: 'Guitarra', bass: 'Bajo', drums: 'Batería', piano: 'Piano / teclado', violin: 'Violín', other: 'Otros instrumentos', voice: 'Voz' };
 
 const name = (m: number) => noteToString(fromMidi(m));
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -361,11 +365,59 @@ export function VideoInstruments({
     }
   };
 
+  /* ---------- Ukelele y TAB del vídeo ---------- */
+  // La TAB que se ve en la imagen del vídeo (cuerda y traste exactos) y, si suena un ukelele, lo que oye
+  // la red sobre la mezcla (Demucs no tiene pista de ukelele: lo reparte entre guitarra, piano, voz y otros).
+  const [videoTab, setVideoTab] = useState<VideoTabFile | null>(null);
+  const [ukeNotes, setUkeNotes] = useState<StemNoteState | undefined>(undefined);
+  const hasUke = !!songInstruments?.some((i) => i.id === 'ukelele');
+  useEffect(() => {
+    const media = desktop()?.media;
+    setVideoTab(null);
+    if (!songId || !media?.videoTab) return;
+    let alive = true;
+    media.videoTab(songId).then((v) => alive && setVideoTab(v)).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [songId]);
+  useEffect(() => {
+    const media = desktop()?.media;
+    setUkeNotes(undefined);
+    if (!songId || !media?.stemNotes || !(hasUke || videoTab?.instrument === 'ukulele')) return;
+    let alive = true;
+    setUkeNotes({ status: 'working' });
+    media
+      .stemNotes(songId, 'ukulele')
+      .then((r) => alive && setUkeNotes(r?.notes?.length ? { status: 'done', notes: r.notes } : { status: 'none' }))
+      .catch(() => alive && setUkeNotes({ status: 'none' }));
+    return () => {
+      alive = false;
+    };
+  }, [songId, hasUke, videoTab?.instrument]);
+  const videoTabOk = !!videoTab?.found && !!videoTab.notes?.length;
+  const videoEvents = useMemo(() => (videoTabOk ? videoTabEvents(videoTab!, bars, bpb) : []), [videoTab, videoTabOk, bars, bpb]);
+  const ukeEvents = useMemo(
+    () => (ukeNotes?.notes?.length ? timedNotesToTabEvents(ukeNotes.notes.map((n) => ({ time: n[0], midi: n[2] })), bars, bpb, 'ukulele') : []),
+    [ukeNotes, bars, bpb],
+  );
+  /** Partitura de lo que lee el vídeo: cada número dura hasta el siguiente. */
+  const videoSheet = useMemo(() => {
+    if (!videoTabOk) return [] as [number, number, number, number][];
+    const ns = videoTab!.notes!.slice().sort((a, b) => a.onset - b.onset);
+    const times = [...new Set(ns.map((n) => n.onset))];
+    return ns.map((n) => {
+      const next = times.find((t) => t > n.onset + 0.03) ?? n.onset + 1;
+      return [n.onset, Math.min(next, n.onset + 2), n.midi, 0.8] as [number, number, number, number];
+    });
+  }, [videoTab, videoTabOk]);
+
   /* ---------- Qué pestañas hay: lo que suena y, para lo que no, su arreglo ---------- */
   // Una pista «suena» mientras se transcribe o si tiene notas; si la red no sacó nada (pista vacía), no.
   const sounds = (s?: StemNoteState) => !!s && s.status !== 'none';
   const has = (stem: string) => stems.includes(stem);
   const present: Record<InstTab, boolean> = {
+    ukulele: videoTab?.instrument === 'ukulele' || hasUke,
     guitar: has('guitar') && (sounds(notes.guitar) || !!guitar),
     bass: has('bass') && sounds(notes.bass),
     drums: has('drums') && !!analysis.drums,
@@ -376,11 +428,11 @@ export function VideoInstruments({
   };
   const ARR_FOR: Partial<Record<InstTab, ArrangeTarget>> = { guitar: 'guitar', bass: 'bass', piano: 'piano', violin: 'violin' };
   const tabList: { id: string; label: string; arrange?: ArrangeTarget }[] = [];
-  for (const t of ['guitar', 'bass', 'drums', 'piano', 'violin', 'other', 'voice'] as InstTab[]) {
+  for (const t of ['ukulele', 'guitar', 'bass', 'drums', 'piano', 'violin', 'other', 'voice'] as InstTab[]) {
     if (present[t]) tabList.push({ id: t, label: TAB_LABEL[t] });
     else if (ARR_FOR[t]) tabList.push({ id: `arr:${ARR_FOR[t]}`, label: `${TAB_LABEL[t].replace(' / teclado', '')} (arreglo)`, arrange: ARR_FOR[t] });
   }
-  for (const a of ['ukelele', 'charango', 'flute'] as ArrangeTarget[]) tabList.push({ id: `arr:${a}`, label: ARRANGE_LABEL[a], arrange: a });
+  for (const a of ['ukelele', 'charango', 'flute'] as ArrangeTarget[]) if (!(a === 'ukelele' && present.ukulele)) tabList.push({ id: `arr:${a}`, label: ARRANGE_LABEL[a], arrange: a });
   const tab = tabList.some((t) => t.id === tabChoice) ? tabChoice : tabList[0]!.id;
   const arrangeTarget = tabList.find((t) => t.id === tab)?.arrange ?? null;
   /** Lo que suena en la canción, para sacar los arreglos (las pistas vacías no cuentan). */
@@ -455,6 +507,47 @@ export function VideoInstruments({
           <ArrangeView key={arrangeTarget} target={arrangeTarget} sources={arrangeSources} bars={bars} songKey={analysis.key} bpm={analysis.bpm} title={title}
             position={position} getPosition={getPosition} onSeek={onSeek} sheetProps={sheetProps} playing={playing} onTogglePlay={onTogglePlay}
             why={['ukelele', 'charango', 'flute'].includes(arrangeTarget) ? `Arreglo para ${ARRANGE_LABEL[arrangeTarget].toLowerCase()}` : `En la grabación no hay ${ARRANGE_LABEL[arrangeTarget].toLowerCase()}: esto es un arreglo`} />
+        </div>
+      )}
+
+      {tab === 'ukulele' && (
+        <div style={{ marginTop: 10 }}>
+          {videoTabOk ? (
+            <>
+              <p className="muted" style={{ fontSize: 13, margin: '0 0 8px' }}>
+                <b>Tablatura leída de la imagen del vídeo</b>: cuerda y traste exactos como los muestra el vídeo
+                {videoTab!.highlight ? ', y cada nota cuando el vídeo la marca como tocada' : ''}
+                {videoTab!.aligned ? `, ajustada al sonido (${videoTab!.aligned} de ${videoTab!.notes!.length} notas)` : ''}.
+              </p>
+              <details className="inst-sheet" open>
+                <summary>Tablatura del vídeo ({videoTab!.instrument === 'ukulele' ? 'ukelele' : 'guitarra'})</summary>
+                <FollowTab beatsPerBar={bpb} events={videoEvents} tuningId={videoTabTuning(videoTab!)} bars={bars} position={position} getPosition={getPosition} onSeek={onSeek} />
+                {onOpenTab && <button className="btn small ghost" style={{ marginTop: 6 }} onClick={() => onOpenTab('Ukelele (TAB del vídeo)', videoEvents, videoTabTuning(videoTab!))}>Abrir en Tablaturas</button>}
+              </details>
+              <details className="inst-sheet">
+                <summary>Partitura del ukelele</summary>
+                <LeadSheetView beatsPerBar={bpb} notes={videoSheet} bars={bars} songKey={analysis.key} bpm={analysis.bpm} title={title} heading="Ukelele" partName="Ukelele" {...sheetProps('ukulele-video')} position={position} getPosition={getPosition} onSeek={onSeek} />
+              </details>
+            </>
+          ) : (
+            <p className="muted" style={{ fontSize: 13, margin: '0 0 8px' }}>
+              El vídeo no muestra una tablatura legible: esta sale de oído (red neuronal sobre la mezcla, afinación de ukelele GCEA).
+            </p>
+          )}
+          {ukeNotes?.status === 'working' && <p className="muted">Transcribiendo el ukelele con la red neuronal…</p>}
+          {!videoTabOk && ukeEvents.length > 0 && (
+            <>
+              <details className="inst-sheet" open>
+                <summary>Tablatura de oído (ukelele)</summary>
+                <FollowTab beatsPerBar={bpb} events={ukeEvents} tuningId="ukulele" bars={bars} position={position} getPosition={getPosition} onSeek={onSeek} />
+                {onOpenTab && <button className="btn small ghost" style={{ marginTop: 6 }} onClick={() => onOpenTab('Ukelele', ukeEvents, 'ukulele')}>Abrir en Tablaturas</button>}
+              </details>
+              <details className="inst-sheet">
+                <summary>Partitura del ukelele</summary>
+                <LeadSheetView beatsPerBar={bpb} notes={ukeNotes!.notes as [number, number, number, number][]} bars={bars} songKey={analysis.key} bpm={analysis.bpm} title={title} heading="Ukelele" partName="Ukelele" {...sheetProps('ukulele')} position={position} getPosition={getPosition} onSeek={onSeek} />
+              </details>
+            </>
+          )}
         </div>
       )}
 

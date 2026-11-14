@@ -190,7 +190,8 @@ function registerBuddy(options) {
     // la hacía crecer un píxel cada vez y, al arrastrar a Dyli, la ventana (y la tarjeta de la canción) se agrandaba.
     win.setBounds({ x: Math.round(drag.x), y: Math.round(drag.y), width: W, height: H });
   });
-  if (readState().open) openBuddy();
+  // Siempre abierta al iniciar: Dyli despierta en la app y aquí, en el escritorio, queda su huevo (tocarlo lo trae).
+  openBuddy();
 }
 
 const buddyWindow = () => (win && !win.isDestroyed() ? win : null);

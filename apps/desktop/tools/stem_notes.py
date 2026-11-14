@@ -31,15 +31,31 @@ RANGES = {
     "vocals": dict(minimum_frequency=80, maximum_frequency=1100, minimum_note_length=100),
     # Lo demás (cuerdas, vientos, metales, sintes): del chelo a la flauta.
     "other": dict(minimum_frequency=60, maximum_frequency=2400, minimum_note_length=90),
+    # Ukelele (sobre la MEZCLA: Demucs no tiene pista de ukelele y lo reparte entre guitarra, piano, voz y
+    # otros). Del Do4 (Sol4 agudo; Sol3 con Sol grave) al traste 15 de la 1.ª.
+    "ukulele": dict(minimum_frequency=180, maximum_frequency=1500, minimum_note_length=100),
 }
+# Umbrales de la red por instrumento (medidos). Ukelele: con la TAB que se ve en un vídeo real como respuesta
+# correcta (Talesweaver «Reminiscence»), 0,5/0,3 daba F1 0,18 (1225 notas para 285); 0,8/0,5 + limpieza, 0,77.
+THRESHOLDS = {"ukulele": (0.8, 0.5)}
 
 
 def transcribe(src, instrument):
+    # Guitarra: la red de Kong adaptada a guitarra (guitar_kong.py) si está; mide bastante mejor que Basic Pitch.
+    if instrument == "guitar":
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import guitar_kong
+
+            if guitar_kong.available():
+                return guitar_kong.transcribe(src)
+        except Exception as e:  # sin la red (o sin gráfica que la aguante): Basic Pitch, como antes
+            print(f"Red de guitarra no disponible ({e}); se usa Basic Pitch.", file=sys.stderr)
     _, _, events = predict(
         src,
         build_icassp_2022_model_path(FilenameSuffix.onnx),
-        onset_threshold=0.5,
-        frame_threshold=0.3,
+        onset_threshold=THRESHOLDS.get(instrument, (0.5, 0.3))[0],
+        frame_threshold=THRESHOLDS.get(instrument, (0.5, 0.3))[1],
         melodia_trick=True,
         **RANGES.get(instrument, RANGES["guitar"]),
     )
@@ -47,6 +63,18 @@ def transcribe(src, instrument):
         ([round(float(s), 3), round(float(e), 3), int(p), round(float(a), 3)] for s, e, p, a, *_ in events),
         key=lambda n: (n[0], n[2]),
     )
+
+
+def melody_clean(notes, lowest=60):
+    """Ukelele: fuera los armónicos (12, 19 o 24 semitonos sobre una nota que empieza a la vez y suena igual o
+    más) y lo que empieza a la vez que una nota más aguda y no suena más fuerte (el acompañamiento: la TAB
+    lleva la melodía arriba)."""
+    keep = []
+    for n in sorted(n for n in notes if n[2] >= lowest):
+        if any(abs(k[0] - n[0]) < 0.06 and n[2] - k[2] in (12, 19, 24) and k[3] >= n[3] * 0.8 for k in keep[-8:]):
+            continue
+        keep.append(n)
+    return [n for n in keep if not any(k is not n and abs(k[0] - n[0]) < 0.05 and k[2] > n[2] and k[3] >= n[3] for k in keep)]
 
 
 def guitar_layers(src):
@@ -87,7 +115,7 @@ def silent(src):
 # Una pista 35 dB por debajo de la mezcla no tiene ese instrumento: es lo que se cuela del separador.
 SILENT_DB = -35.0
 # Sube cuando cambia cómo se transcribe una pista (igual que NOTES_VERSION en media.cjs).
-VERSION = {"guitar": "layers-2", "bass": "silent-1", "vocals": "silent-1", "other": "silent-1", "piano": "silent-1"}
+VERSION = {"guitar": "kong-2", "bass": "silent-1", "vocals": "silent-1", "other": "silent-1", "piano": "silent-1", "ukulele": "uke-1"}
 
 
 def main() -> None:
@@ -95,8 +123,17 @@ def main() -> None:
     instrument = sys.argv[3] if len(sys.argv) > 3 else "guitar"
     # La misma versión que espera media.cjs (NOTES_VERSION): si no coincide, se vuelve a transcribir.
     result = {"model": "basic-pitch-0.4.0", "instrument": instrument, "version": VERSION.get(instrument)}
+    if instrument == "guitar":
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import guitar_kong
+
+            if guitar_kong.available():
+                result["model"] = guitar_kong.model_name()
+        except Exception:
+            pass
     try:
-        quiet = silent(src)
+        quiet = None if os.path.basename(src) == "mix.mp3" else silent(src)
     except Exception:
         quiet = None
     if quiet is not None:
@@ -118,6 +155,8 @@ def main() -> None:
         result["lead"] = sorted(lead, key=lambda n: (n[0], n[2]))
     else:
         notes = layered[1] if layered else transcribe(src, instrument)
+        if instrument == "ukulele":
+            notes = melody_clean(notes)
         notes = sorted(notes, key=lambda n: (n[0], n[2]))
     result["notes"] = notes
     with open(out, "w", encoding="utf-8") as f:

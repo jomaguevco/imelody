@@ -1,6 +1,10 @@
 import { mascot } from '../mascot/store';
-import { KARAOKE_ACTIVE_KEY } from '../mascot/karaokeSignal';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { KARAOKE_ACTIVE_KEY, karaokeSignalChanged } from '../mascot/karaokeSignal';
+import { type DyliPose, dyliPictureURL } from '../mascot/portrait';
+
+/** Tamaño de las estampas de Dyli en el karaoke (px en pantalla). */
+const DYLI_PX = 104;
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type LineNote,
   type LyricLine,
@@ -13,6 +17,10 @@ import {
   octaveRefs,
   foldReading,
   KaraokeBall,
+  melodyGuide,
+  OctaveShift,
+  voiceSettings,
+  VOICE_TEST,
   VoiceFollower,
   GapGate,
   ratePhrase,
@@ -110,6 +118,12 @@ interface SessionLog {
 }
 const newSessionLog = (): SessionLog => ({ started: new Date().toISOString(), gaps: [], trace: [], lastAt: 0, lastRaw: null, lastBlocked: false, lastLevel: -100, lastRef: null });
 const SESSIONS_KEY = 'imelody.sing.sessions';
+/** «Do4», «Sol#3»… (para enseñar tu registro). */
+const NOTE_ES = ['Do', 'Do#', 'Re', 'Re#', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'La#', 'Si'];
+const midiName = (m: number) => {
+  const r = Math.round(m);
+  return NOTE_ES[((r % 12) + 12) % 12]! + (Math.floor(r / 12) - 1);
+};
 /** Guarda las dos últimas sesiones (unos 100 KB cada una). */
 function saveSession(L: SessionLog, notes: number): void {
   if (L.trace.length < 40) return;
@@ -156,18 +170,32 @@ interface Singer {
    por semitono) y termina ~4/rigidez antes de la nota (leadFactor 4) para caer a tiempo. Simulador (4 canciones):
    picos de aceleración p99 −60 % (605-976 → 232-392), estela más suave, cae justo en la nota 65-86 % (antes
    53-77 %), erráticos 0/1/0/0; a cambio, algo menos de tiempo sobre la barra (sale antes, despacio). */
-const newBall = (): BallState =>
+const newBall = (fit: { deadzone: number; offsetTau: number } = { deadzone: 1, offsetTau: 0.4 }): BallState =>
   new KaraokeBall({
-    deadzone: 1,
-    squash: 0.25,
+    // Con la prueba de voz: si tu altura tiembla más, más margen sobre la barra y más suavizado (voiceSettings).
+    deadzone: fit.deadzone,
+    squash: 0.2,
     medianMs: 60,
-    stiffness: 28,
-    vmax: 75,
+    /* LA BOLA ES TU VOZ (followVoice): sube si cantas más agudo y baja si cantas más grave; cerca de la nota se posa
+       en la barra con un imán suave (snap). Antes (modo juego) apenas se movía: en la sesión real del usuario seguía
+       el 33 % de sus desvíos. Repetida esa sesión con el núcleo: sigue el 78 %, curvatura de la estela p99 60 → 40 y
+       picos 27,9 → 18,9/min, con un muelle blando (16) y más suavizado dentro de la nota (minCutoff 0,2). */
+    followVoice: true,
+    snap: fit.deadzone * 0.5,
+    minCutoff: 0.2,
+    stiffness: 16,
+    vmax: 90,
+    // La bola sigue la MELODÍA SUAVIZADA (melodyGuide: campana de 0,14 s, 0,36 s por delante), no nota a nota: las
+    // notas rápidas y pegadas ya no la obligan a saltar arriba y abajo (esquinas). Simulador con voz de aficionado:
+    // picos de la estela 33-84 → 19-62, curvatura p99 53-80 → 47-76; a cambio llega algo menos exacta a las notas
+    // rápidas (cae justo 51-76 %).
+    useGuide: true,
     softCap: true,
     firm: 0,
     holdOnJump: true,
     graceMs: 250,
-    maxOff: 3,
+    maxOff: 1.5,
+    offsetTau: fit.offsetTau,
     anticipateMs: 280,
     anticipatePerSt: 50,
     leadFactor: 4,
@@ -295,6 +323,29 @@ export function SingPractice({
   /** Puesto del último puntaje entre los de esta canción (1 = ¡récord!). */
   const [rankNow, setRankNow] = useState(0);
   const [active, setActive] = useState(false);
+  /* Dyli en estampas: mientras cantas está escondido en su huevo y asoma aquí un momento (imagen quieta ya pintada:
+     no gasta fotogramas). Prioridad: rachas y racha rota mandan; la nota perfecta solo si no ha salido hace poco. */
+  const dyliRef = useRef<HTMLImageElement>(null);
+  const dyliShownAt = useRef(-1e9);
+  const showDyli = useCallback((pose: DyliPose, important: boolean) => {
+    const img = dyliRef.current;
+    const now = performance.now();
+    if (!img || now - dyliShownAt.current < (important ? 1200 : 6000)) return;
+    dyliShownAt.current = now;
+    img.src = dyliPictureURL(Math.round(DYLI_PX * Math.min(2, window.devicePixelRatio || 1)), pose);
+    // Solo opacidad y escala: lo hace el compositor, sin tocar el dibujo del karaoke.
+    img.getAnimations().forEach((a) => a.cancel());
+    img.animate(
+      [
+        { opacity: 0, transform: 'translateY(14px) scale(0.6)' },
+        { opacity: 1, transform: 'translateY(0) scale(1.06)', offset: 0.14 },
+        { opacity: 1, transform: 'scale(1)', offset: 0.22 },
+        { opacity: 1, transform: 'scale(1)', offset: 0.8 },
+        { opacity: 0, transform: 'translateY(6px) scale(0.92)' },
+      ],
+      { duration: 1700, easing: 'ease-out' },
+    );
+  }, []);
   // Cantando, Dyli casi se congela (el karaoke necesita todos los fotogramas).
   useEffect(() => {
     if (!active) return;
@@ -308,14 +359,22 @@ export function SingPractice({
       }
     };
     beat();
+    karaokeSignalChanged();
+    // Las estampas de Dyli se pintan ya (una vez, en 3D) para que mostrarlas al cantar no cueste nada.
+    const pre = window.setTimeout(() => {
+      const px = Math.round(DYLI_PX * Math.min(2, window.devicePixelRatio || 1));
+      for (const p of ['happy', 'laugh', 'sad', 'cry', 'wow'] as const) dyliPictureURL(px, p);
+    }, 50);
     const id = window.setInterval(beat, 4000);
     return () => {
       window.clearInterval(id);
+      window.clearTimeout(pre);
       try {
         localStorage.removeItem(KARAOKE_ACTIVE_KEY);
       } catch {
         /* nada */
       }
+      karaokeSignalChanged();
       mascot.focus(false);
     };
   }, [active]);
@@ -345,6 +404,24 @@ export function SingPractice({
     const ok = g.pass(r.level, r.refDb, inGap);
     return ok || r.midi === null ? r : { ...r, midi: null };
   };
+  /* Tu octava de partida: la de tu prueba de voz («aaa») frente a la altura media de la canción (una voz grave suele
+     cantar una octava por debajo); luego se ajusta sola con tus lecturas. */
+  const songMid = useMemo(() => {
+    const ms = line.map((n) => n[2]).sort((a, b) => a - b);
+    return ms.length ? ms[ms.length >> 1]! : null;
+  }, [line]);
+  const startOct = (() => {
+    try {
+      const p = JSON.parse(localStorage.getItem('imelody.sing.voiceProfile') ?? 'null') as { holdMidi?: number | null } | null;
+      return p?.holdMidi != null && songMid !== null ? Math.round((songMid - p.holdMidi) / 12) : 0;
+    } catch {
+      return 0;
+    }
+  })();
+  const startOctRef = useRef(startOct);
+  startOctRef.current = startOct;
+  const meOct = useRef(new OctaveShift(startOct));
+  const friendOct = useRef(new OctaveShift(0));
   /** Lectura → ¿voz o canción colada? → a la octava de la canción → al seguidor de ese cantante. */
   const feedVoice = (f: VoiceFollower, g: GapGate | null, r: VoiceReading, latency: number) => {
     const gated = g ? gateReading(g, r, latency) : r;
@@ -358,9 +435,17 @@ export function SingPractice({
     const t = clock.current.pos - latency;
     let midi = gated.midi;
     if (midi !== null) {
+      // Tu octava respecto a la canción, aprendida y aplicada IGUAL a todas las lecturas (ver OctaveShift): la voz no
+      // salta de octava a mitad de una nota (los «teletransportes» de la bola).
+      const oct = f === meFollow.current ? meOct.current : friendOct.current;
+      const nNow = noteAt(line, t);
+      oct.feed(midi, nNow >= 0 ? line[nNow]![2] : null);
+      midi += 12 * oct.shift();
       const refs = octaveRefs(line, t);
       // La octava de lo que ya cantabas si sigue cerca de la nota que toca; si no, la de las notas cercanas.
-      midi = foldReading(midi, f.stable, refs);
+      // Con tu octava ya aplicada, solo se corrige lo claramente erróneo (a más de 9 st de las notas; antes 7): si no,
+      // esa corrección deshacía la octava aprendida y la bola saltaba igual (sesión real: 65 → 53 con la nota en 57).
+      midi = foldReading(midi, f.stable, refs, 9);
     }
     const ni = noteAt(line, t);
     f.feed({ midi }, performance.now(), ni >= 0 ? line[ni]![2] : null);
@@ -454,9 +539,27 @@ export function SingPractice({
     getStream: () => (phoneOf(1) ? phoneMics.stream(1) : null),
   });
 
-  const meters = useInputMeters(!active && !phone1On, voice.deviceLabel);
+  // La bola se ajusta a tu voz (prueba de voz): se rehace al cambiar el perfil, fuera de la canción.
+  const fit = useMemo(() => voiceSettings(voice.profile), [voice.profile]);
+  useEffect(() => {
+    if (!active) vs.current = newBall(fit);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fit]);
+  /** Prueba de voz en curso: segundos transcurridos (null si no hay prueba). */
+  const [testing, setTesting] = useState<number | null>(null);
+  const runVoiceTest = async () => {
+    setTesting(0);
+    try {
+      await voice.calibrate((secs) => setTesting(secs));
+    } finally {
+      setTesting(null);
+    }
+  };
+  const meters = useInputMeters(!active && !phone1On && testing === null, voice.deviceLabel);
 
   const restart = () => {
+    meOct.current = new OctaveShift(startOctRef.current);
+    friendOct.current = new OctaveShift(0);
     sessionLog.current = newSessionLog();
     scorer.reset();
     meGap.current.reset();
@@ -560,6 +663,39 @@ export function SingPractice({
        antes se re-suavizaba entera en cada fotograma y el tramo junto a la bola cambiaba de forma sin parar
        (se veía «ondular» muy rápido). Ahora cada punto, una vez pintado, se queda quieto. */
     const trailFilt = new Map<string, { a: number; b: number } | null>();
+    /* La estela como CUERDA (lo que pidió el usuario, con imágenes de ondas de referencia: un látigo, «que se mueva
+       entera», ondas largas y redondas como la roja, recta y quieta al sostener una nota). La punta va atada a la
+       bola (tu voz); cada trozo sigue al de delante con un retraso suave, así cada cambio de nota viaja como una onda
+       redonda hasta la cola (~0,5 s) y se calma sin rebotes; al sostener la nota la cuerda queda recta. Antes la estela era el historial congelado: solo se movía la punta («un punto de ancla»). */
+    const ROPE_N = 48;
+    /** Retraso de cada trozo respecto al de delante (s): el movimiento llega a la cola en ~0,5 s y la cuerda queda
+        recta ~1,25 s después de sostener la nota. Con una voz que sube y baja salen 1-2 ondas largas y redondas. */
+    const ROPE_TAU = 0.01;
+    const ropes = new Map<string, { y: Float64Array; v: Float64Array; head: number }>();
+    /* Cada trozo sigue al de delante (hacia la bola) con un muelle crítico: la forma de la punta viaja hacia la cola
+       redondeándose, sin rebotes ni pasarse (probado: una cuerda libre con la ecuación de onda resonaba 13-19 vaivenes
+       antes de calmarse; así, 0). */
+    const stepRope = (key: string, head: number, dt: number) => {
+      let r = ropes.get(key);
+      if (!r) {
+        r = { y: new Float64Array(ROPE_N).fill(head), v: new Float64Array(ROPE_N), head };
+        ropes.set(key, r);
+      }
+      const n = ROPE_N;
+      const sub = Math.max(1, Math.ceil(dt / 0.002));
+      const h = dt / sub;
+      const w = 1 / ROPE_TAU;
+      for (let k = 1; k <= sub; k++) {
+        // La punta va a la bola poco a poco dentro del fotograma (sin escalones).
+        r.y[n - 1] = r.head + (head - r.head) * (k / sub);
+        r.v[n - 1] = 0;
+        for (let i = n - 2; i >= 0; i--) {
+          r.v[i] = r.v[i]! + (w * w * (r.y[i + 1]! - r.y[i]!) - 2 * w * r.v[i]!) * h;
+          r.y[i] = r.y[i]! + r.v[i]! * h;
+        }
+      }      r.head = head;
+      return r;
+    };
     let fever = 0;
     let lastTier = 0;
     const banners: { text: string; born: number; sub: string }[] = [];
@@ -646,6 +782,7 @@ export function SingPractice({
       const tier = TIERS.filter(([n]) => O.combo >= n).length;
       if (tier > lastTier) {
         lastTier = tier;
+        showDyli(tier >= 2 ? 'laugh' : 'happy', true);
         const [, text, sub] = TIERS[tier - 1]!;
         banners.push({ text, sub, born: nowMs });
         rings.current.push({ x: jx, y: jy, age: 0, color: '#a7e5d3' });
@@ -740,6 +877,7 @@ export function SingPractice({
           if (n[1] <= sref) fromEdge = n[1];
         }
         v.update({
+          guideMidi: melodyGuide(line, sref, 0.14, 0.36),
           next: upcoming
             ? { midi: upcoming[2] + (S.key === 'friend' ? -0.6 : 0), inMs: (upcoming[0] - sref) * 1000, maxLeadMs: Math.max(0, (upcoming[0] - fromEdge) * 600) }
             : null,
@@ -779,14 +917,17 @@ export function SingPractice({
         const tr = S.trail;
         const lastPt = tr[tr.length - 1];
         // Hacia la nota con el imán (suave, 0,4 s), no a saltos: al acertar, la estela se asienta sobre la barra.
-        const raw = v.y === null ? null : longNote ? v.y + (longNote[2] - v.y) * v.mag : v.y;
+        /* La estela ES la bola (antes se tiraba de ella hacia la barra al acertar y se soltaba al fallar: con una voz que
+           va y viene entre acierto y fallo, la estela saltaba entre la bola y la barra; medido con una voz de aficionado
+           simulada, eso duplicaba los picos de curvatura). Al acertar la bola ya va exacta sobre la barra. */
+        const raw = v.y;
         let F = trailFilt.get(S.key) ?? null;
         if (raw === null || !active) F = null;
         else if (!F) F = { a: raw, b: raw };
         else {
-          // 0,11 s (antes 0,07): ondas más redondas, picos de curvatura de la estela −35-40 % (simulador). La bola no
-          // se retrasa: solo lo ya dibujado; el último tramo se funde con ella (0,22 s, abajo).
-          const k = 1 - Math.exp(-dt / 0.11);
+          // 0,25 s (antes 0,16, 0,11 y 0,07): ondas redondas como en un juego de ritmo (medido con la sesión real del usuario); con una voz de aficionado simulada, picos
+          // de curvatura de la estela −70 % junto con quitar el imán. La bola no se retrasa: el último tramo se funde con ella.
+          const k = 1 - Math.exp(-dt / 0.25);
           F.a += (raw - F.a) * k;
           F.b += (F.a - F.b) * k;
         }
@@ -797,6 +938,8 @@ export function SingPractice({
       if (active && playing && pos > songEnd + 1.5 && !summary) {
         const res = scorer.result();
         setSummary(res);
+        // Dyli reacciona a cómo fue: se ríe de alegría (4-5 estrellas), celebra (3) o llora (1-2).
+        mascot.react(res.stars >= 4 ? 'laugh' : res.stars >= 3 ? 'celebrate' : 'cry');
         saveSession(sessionLog.current, line.length);
         const song = title || 'Canción';
         setRankNow(songRank(song, res.score));
@@ -998,7 +1141,13 @@ export function SingPractice({
             judges.current.push({ g, x: jx, y: jy, born: nowMs });
             if (g > 0) {
               onHit(g, jx, yOf(m), nowMs);
+              // Nota larga clavada (casi entera afinada): Dyli asombrado.
+              if (g === 300 && e - s >= 1 && cov >= 0.9) showDyli('wow', false);
             } else {
+              // Romper una racha larga (25 o más) le hace llorar.
+              if (O.combo >= 25) mascot.react('cry');
+              // Racha larga rota: Dyli triste (llorando si era muy larga).
+              if (O.combo >= 10) showDyli(O.combo >= 25 ? 'cry' : 'sad', true);
               if (O.combo >= 5) {
                 O.broken = O.combo;
                 O.breakAt = nowMs;
@@ -1120,12 +1269,14 @@ export function SingPractice({
       const v = S.ball;
       const isVoiced = S.voiced;
       const pts = S.trail;
-      if (pts.length > 1) {
+      // La cuerda: de la cola (borde izquierdo) a la bola, con la altura de cada nodo según su física.
+      const rope = active && v.y !== null ? stepRope(S.key, v.y, dt) : null;
+      if (!active) ropes.delete(S.key);
+      if (rope) {
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
-        const P = pts.map((p) => ({ x: x(p.time), y: yOf(p.y), hit: p.hit, voiced: p.voiced }));
-        // Último punto: la bola de ahora mismo, para que la estela llegue hasta ella sin hueco.
-        P.push({ x: nowX, y: yOf(v.y ?? (range.lo + range.hi) / 2), hit: v.hit, voiced: isVoiced });
+        const ropeTail = x(pos - PAST);
+        const P = Array.from(rope.y, (yy, i) => ({ x: ropeTail + ((nowX - ropeTail) * i) / (ROPE_N - 1), y: yOf(yy), hit: v.hit, voiced: isVoiced }));
         const tail = x(pos - PAST);
         // El degradado de desvanecido no cambia entre fotogramas (la estela siempre va del borde
         // izquierdo a la bola): se crea una vez por color y se reutiliza (menos basura que recoger).
@@ -1155,14 +1306,9 @@ export function SingPractice({
         // tiempo, que avanza continuo: sin saltos), para que la estela salga de ella sin escalón.
         const n = P.length;
         const ballY = P[n - 1]!.y;
-        const Q = P.map((p, k) => {
-          if (k >= n - 1) return p;
-          const age = pos - pts[k]!.time;
-          // 0,22 s: lo que va retrasada la estela con su suavizado (dos etapas de 0,11 s), para que salga de la bola sin codo.
-          const w = Math.min(1, Math.max(0, age / 0.22));
-          const e = w * w * (3 - 2 * w);
-          return { ...p, y: ballY + (p.y - ballY) * e };
-        });
+        // La cuerda ya acaba en la bola: se dibuja tal cual.
+        void ballY;
+        const Q = P;
         // La curva, más densa (4 puntos por tramo, Catmull-Rom): sobre ella se monta la cinta de neón.
         const R: { x: number; y: number }[] = [];
         for (let k = 0; k < n - 1; k++) {
@@ -1234,7 +1380,6 @@ export function SingPractice({
         ribbon(3.6);
         ctx.globalAlpha = 1;
       }
-
       // --- La bola: siempre visible ---
       const by = yOf(v.y ?? (range.lo + range.hi) / 2);
       const singing = isVoiced && active;
@@ -1489,6 +1634,7 @@ export function SingPractice({
             </button>
           </div>
         )}
+        <img ref={dyliRef} className="sing-dyli" alt="" aria-hidden width={DYLI_PX} height={DYLI_PX} />
         <div className="sing-lyrics" ref={lyricsRef}>
           {current ? (
             <div className="sing-line" key={current.start}>
@@ -1515,6 +1661,7 @@ export function SingPractice({
                 <span className="muted"> · {singerName} {summary.score.toLocaleString('es')} · {duoName} {friendSummary.score.toLocaleString('es')} ({Math.round(friendSummary.accuracy * 100)} % afinado, {'★'.repeat(friendSummary.stars)})</span>
               </div>
             )}
+            <img className="sing-dyli-end" alt="" aria-hidden src={dyliPictureURL(Math.round(150 * Math.min(2, window.devicePixelRatio || 1)), summary.stars >= 4 ? 'laugh' : summary.stars >= 3 ? 'happy' : 'cry')} />
             <div className="sing-stars">{'★'.repeat(summary.stars)}<span>{'★'.repeat(5 - summary.stars)}</span></div>
             <div className="sing-who-sang">{singerName}</div>
             <div className="sing-total">{summary.score.toLocaleString('es')} puntos</div>
@@ -1678,18 +1825,56 @@ export function SingPractice({
                   !meters.stereo && voice.deviceLabel && <span className="sing-hint">Windows da esta interfaz en mono: las dos entradas llegan mezcladas.</span>
                 )}
               </div>
-              <label className="sing-switch" title="Resta del micro lo que suena por los altavoces: se oye sobre todo tu voz">
+              <label className="sing-switch" title="La cancelación de eco de Windows. Medido en este PC: con ella la bola te seguía peor e imprevisible; el karaoke ya separa tu voz de la canción por su cuenta">
                 <input type="checkbox" checked={voice.echo} onChange={(e) => voice.setEcho(e.target.checked)} />
                 <span className="sing-switch-track" aria-hidden />
-                <span>Quitar la música del micro</span>
+                <span>Cancelación de eco de Windows</span>
               </label>
               <span className="sing-hint">
-                {voice.echo && (!voice.deviceLabel || voice.fallback)
-                  ? 'Resta del micro lo que suena por los altavoces: con el micro del portátil, déjalo encendido.'
-                  : voice.echo
-                  ? 'Windows junta las dos entradas de la interfaz: baja la ganancia de la entrada 2 si tienes algo conectado.'
-                  : 'Mejor con auriculares: si la canción sale por los altavoces, el micro la oye.'}
+                {voice.echo
+                  ? 'Encendida: a veces se traga tu voz o deja pasar la canción. Mejor apagada (el karaoke ya separa tu voz de la canción).'
+                  : 'Apagada (recomendado): el karaoke separa tu voz de la canción. Con auriculares, todavía mejor.'}
               </span>
+              {/* Prueba de voz: el karaoke aprende cómo te oye el micro y cómo cantas (ver voiceProfile.ts). */}
+              <div className="sing-field voice-test">
+                <span className="sing-label">Prueba de voz · 10 s</span>
+                {testing !== null ? (
+                  <div className="voice-test-now" aria-live="polite">
+                    <b>
+                      {testing < VOICE_TEST.silence[1] + 0.4
+                        ? 'Silencio un momento…'
+                        : testing < VOICE_TEST.hold[1] + 0.1
+                          ? 'Canta «aaa» en una nota cómoda y sostenla'
+                          : 'Ahora como una sirena: sube y baja'}
+                    </b>
+                    <span className="voice-test-bar">
+                      <i style={{ transform: `scaleX(${Math.min(1, testing / VOICE_TEST.total)})` }} />
+                    </span>
+                  </div>
+                ) : voice.profile ? (
+                  voice.profile.clarity < 0.3 || voice.profile.voiceDb - voice.profile.noiseDb < 6 ? (
+                    <span className="sing-hint sing-hint-warn">No te oí bien en la prueba: acércate al micro o súbele el volumen, y repítela.</span>
+                  ) : (
+                    <span className="sing-hint">
+                      Ajustado a tu voz:{' '}
+                      {voice.profile.low !== null && voice.profile.high !== null && (
+                        <>
+                          registro <b>{midiName(voice.profile.low)}–{midiName(voice.profile.high)}</b> ·{' '}
+                        </>
+                      )}
+                      {voice.profile.wobble < 0.3 ? 'voz muy estable' : voice.profile.wobble < 0.6 ? 'voz estable' : 'con mucho vibrato (la bola lo tolera más)'} · se oye{' '}
+                      {Math.round(voice.profile.voiceDb - voice.profile.noiseDb)} dB sobre el ruido.
+                    </span>
+                  )
+                ) : (
+                  <span className="sing-hint">El karaoke aprende cómo te oye el micro y cómo cantas, y se ajusta a ti.</span>
+                )}
+                {testing === null && (
+                  <button type="button" className="btn small" onClick={() => void runVoiceTest()} disabled={active}>
+                    {voice.profile ? 'Repetir la prueba' : 'Hacer la prueba de voz'}
+                  </button>
+                )}
+              </div>
             </>
           )}
         </section>
@@ -1764,7 +1949,7 @@ export function SingPractice({
       {voice.error && <p className="notice-warn">{voice.error}</p>}
       {voice.leaky && !voice.error && (
         <p className="notice-warn">
-          El micro está oyendo la canción por los altavoces: la bola la filtra, pero puede perder alguna nota tuya. Con <b>auriculares</b> te sigue solo a ti.
+          El micro está oyendo la canción por los altavoces: se la quito al micro para quedarme con tu voz, pero si suena más fuerte que tú puede perderse alguna nota. Con <b>auriculares</b> te sigue solo a ti.
         </p>
       )}
       {duet && friend.error && <p className="notice-warn">{friend.error}</p>}

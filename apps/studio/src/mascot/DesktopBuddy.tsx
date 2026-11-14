@@ -20,6 +20,8 @@ import { SmoothPos } from '../components/SmoothBar';
 import { InstrumentChord, diagramKindOf } from '../components/InstrumentChord';
 import { useInstrumentInput } from '../useInstrumentInput';
 import { type SongResult, type SongSource, identifySong } from './desk/songId';
+import { DyliSlot } from './DyliSlot';
+import { getDyliHome, setDyliHome, useDyliHome } from './home';
 import { pickWorkingAudioInput } from '@imelody/audio';
 import { Mascot } from './Mascot';
 import { setSoundMuted, soundMuted } from './sounds';
@@ -388,6 +390,9 @@ const ICONS = {
 
 export function DesktopBuddy() {
   /** Menú desplegado (los círculos) y función abierta (su tarjeta). Por defecto: solo Dyli, sin halo. */
+  /* Dyli solo está en un sitio: aquí (escritorio) o en la app; donde no está, un huevo. */
+  const home = useDyliHome();
+  const awake = home === 'desk';
   const [menu, setMenu] = useState(false);
   const [mode, setMode] = useState<Mode | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -479,7 +484,8 @@ export function DesktopBuddy() {
         setSongLevel(l);
       });
       setSong({ r, at: Date.now() });
-      if (r.ok) mascot.react('excited', false);
+      // La reconoce: contento; si no, triste.
+      mascot.react(r.ok ? 'excited' : 'sad', false);
       return r;
     } finally {
       songBusyRef.current = false;
@@ -500,7 +506,25 @@ export function DesktopBuddy() {
     const id = window.setTimeout(() => setSong(null), song.r.ok ? 60000 : 10000);
     return () => window.clearTimeout(id);
   }, [song]);
-  const FUNCS = ['hear', 'tune', 'metro', 'record', 'practice'] as const;
+  useEffect(() => {
+    // Acaba de salir del huevo: cuenta como actividad (si no, se dormía al instante por el rato sin tocarlo).
+    if (awake) {
+      touched.current = performance.now();
+      return;
+    }
+    setMenu(false);
+    setMode(null);
+    setVoiceUi(false);
+    if (talkRef.current?.conversing || talkRef.current?.phase !== 'idle') talkRef.current?.endConversation();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awake]);
+  // «¿Qué suena?» con tempo detectado: Dyli baila a ese ritmo (pulsos al BPM que oye).
+  const heardBpm = pc.listening && pc.heard.bpm ? Math.round(pc.heard.bpm) : 0;
+  useEffect(() => {
+    if (!heardBpm || heardBpm < 40 || heardBpm > 220) return undefined;
+    const id = window.setInterval(() => mascot.beat(false), 60000 / heardBpm);
+    return () => window.clearInterval(id);
+  }, [heardBpm]);  const FUNCS = ['hear', 'tune', 'metro', 'record', 'practice'] as const;
   const SECTIONS = ['listen', 'explore', 'sheets', 'tabs', 'videos', 'midi', 'progressions', 'melody', 'score', 'song', 'scales', 'instruments', 'circle', 'tuner'];
   const runTool = async (name: string, input: Record<string, unknown>): Promise<string> => {
     if (name === 'set_metronome') {
@@ -577,6 +601,8 @@ export function DesktopBuddy() {
   const [voiceUi, setVoiceUi] = useState(false);
   const [bubbleUntil, setBubbleUntil] = useState(0);
   const startVoice = (first: { text?: string; hold?: boolean } = {}) => {
+    // Si le hablas estando en el huevo («Hola Dyli», mantenerlo pulsado, el atajo), el huevo se rompe y sale aquí.
+    if (getDyliHome() !== 'desk') setDyliHome('desk');
     touched.current = performance.now();
     setVoiceUi(true);
     setBubbleUntil(0);
@@ -680,6 +706,8 @@ export function DesktopBuddy() {
     () =>
       bridge()?.onHotkey?.((what) => {
         if (what === 'background') {
+          // Cerraste la ventana de la app con Dyli dentro: se muda solo al escritorio.
+          setDyliHome('desk');
           touched.current = performance.now();
           mascot.react('excited', false);
           mascot.say('Sigo aquí contigo. Para salir del todo: icono de la bandeja → Salir.', 7000);
@@ -694,6 +722,7 @@ export function DesktopBuddy() {
           return;
         }
         if (what !== 'record') return;
+        setDyliHome('desk');
         touched.current = performance.now();
         setMenu(true);
         setMode('record');
@@ -853,6 +882,8 @@ export function DesktopBuddy() {
         startVoice({ hold: true });
       }, 400);
   };
+  const shake = useRef<{ t: number; d: number }[]>([]);
+  const angryAt = useRef(0);
   const holdTimer = useRef(0);
   const holding = useRef(false);
   const onPointerMove = (e: React.PointerEvent) => {
@@ -862,6 +893,15 @@ export function DesktopBuddy() {
     const dy = e.screenY - d.y;
     if (!dx && !dy) return;
     d.moved += Math.abs(dx) + Math.abs(dy);
+    // Sacudirlo (arrastrarlo muy deprisa de un lado a otro) le enoja: más de 1500 px en menos de 0,7 s.
+    const tNow = performance.now();
+    shake.current = shake.current.filter((q) => tNow - q.t < 700);
+    shake.current.push({ t: tNow, d: Math.abs(dx) + Math.abs(dy) });
+    if (shake.current.reduce((acc, q) => acc + q.d, 0) > 1500 && tNow - angryAt.current > 4000) {
+      angryAt.current = tNow;
+      shake.current = [];
+      mascot.react('angry');
+    }
     d.x = e.screenX;
     d.y = e.screenY;
     if (d.moved > 4 && !holding.current) {
@@ -1180,7 +1220,7 @@ export function DesktopBuddy() {
           </div>
         )}
         {!menu && flash && <div className="dyli-say">{flash}</div>}
-        <div className={`dyli-arc ${menu ? 'open' : ''}`} onMouseLeave={() => setHover(null)}>
+        <div className={`dyli-arc ${menu && awake ? 'open' : ''}`} onMouseLeave={() => setHover(null)} style={awake ? undefined : { display: 'none' }}>
           {OPTIONS.map((o, i) => {
             // Media luna sobre la cabeza. Cerradas, esperan juntas en el extremo izquierdo; al abrir recorren el
             // arco de izquierda a derecha hasta su sitio (la última llega más lejos) y al cerrar vuelven a la izquierda.
@@ -1211,7 +1251,9 @@ export function DesktopBuddy() {
           onPointerEnter={() => (touched.current = performance.now())}
           onClickCapture={onClickCapture}
         >
-          <Mascot size={120} getState={getState} onClick={toggleMenu} title="Dyli: clic para ver qué puedo hacer; arrástrame para moverme" />
+          <DyliSlot awake={awake} size={120} onEggClick={() => setDyliHome('desk')} eggTitle="Dyli está en la app: toca el huevo para traerlo aquí (o arrástralo para moverlo)">
+            <Mascot size={120} getState={getState} onClick={toggleMenu} title="Dyli: clic para ver qué puedo hacer; arrástrame para moverme" />
+          </DyliSlot>
         </div>
       </div>
     </div>

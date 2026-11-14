@@ -120,6 +120,7 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
     },
     beats: (id) => ipcRenderer.invoke('media:beats', id),
     instruments: (id) => ipcRenderer.invoke('media:instruments', id),
+    videoTab: (id) => ipcRenderer.invoke('media:video-tab', id),
     analysis: (id) => ipcRenderer.invoke('media:analysis', id),
     saveAnalysis: (id, data) => ipcRenderer.invoke('media:save-analysis', id, data),
     savedNotes: (id, name) => ipcRenderer.invoke('media:saved-notes', id, name),

@@ -5,6 +5,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Mascot } from './Mascot';
+import { DyliSlot } from './DyliSlot';
+import { setDyliHome, useDyliHome } from './home';
 import { setSoundMuted, soundMuted } from './sounds';
 import { type MascotState, mascot } from './store';
 
@@ -50,12 +52,20 @@ export function MascotCompanion({ section }: { section: string }) {
     window.addEventListener('focus', check);
     return () => window.removeEventListener('focus', check);
   }, [desk]);
+  /* Dyli solo está en un sitio: al abrir la app, aquí (en el escritorio queda su huevo). El botón lo muda de lado;
+     también tocar el huevo del otro lado. */
+  const home = useDyliHome();
+  useEffect(() => {
+    setDyliHome('app');
+  }, []);
   const toggleDesk = async () => {
     if (!desk) return;
-    await desk.toggle();
-    const now = await desk.isOpen();
-    setOnDesk(now);
-    if (now) mascot.say('¡Estoy en tu escritorio! Te acompaño en cualquier programa.', 4000);
+    if (home === 'app') {
+      // Que la ventana del escritorio esté abierta (si la guardaste desde la bandeja) y mudarlo allí.
+      if (!(await desk.isOpen().catch(() => false))) await desk.toggle();
+      setOnDesk(true);
+      setDyliHome('desk');
+    } else setDyliHome('app');
   };
   useEffect(() => mascot.subscribe(() => setTick((t) => t + 1)), []);
   // Saludo al abrir; después, una frase al entrar en cada sección.
@@ -77,7 +87,7 @@ export function MascotCompanion({ section }: { section: string }) {
 
   const status = mascot.current();
   const flash = mascot.flash && mascot.flash.until > performance.now() ? mascot.flash.text : null;
-  const text = flash ?? status?.text ?? line;
+  const text = home === 'desk' ? 'Estoy en tu escritorio. Toca el huevo para traerme aquí.' : flash ?? status?.text ?? line;
   const getState = (): MascotState => ({
     mood: mascot.busy ? 'thinking' : performance.now() - mascot.cheerAt < 1800 ? 'happy' : 'idle',
     lean: 0,
@@ -96,7 +106,9 @@ export function MascotCompanion({ section }: { section: string }) {
   return (
     <div className="pio-card" role="complementary" aria-label="Dyli, tu compañero">
       <div className="pio-head">
-        <Mascot size={96} getState={getState} onClick={poke} title="Dyli (tócalo para un consejo)" />
+        <DyliSlot awake={home === 'app'} size={96} onEggClick={() => setDyliHome('app')} eggTitle="Dyli está en tu escritorio: toca el huevo para traerlo aquí">
+          <Mascot size={96} getState={getState} onClick={poke} title="Dyli (tócalo para un consejo)" />
+        </DyliSlot>
       </div>
       <div className="pio-text">
         <div className="pio-name">
@@ -116,7 +128,7 @@ export function MascotCompanion({ section }: { section: string }) {
         )}
         {desk && (
           <button className="pio-desk" onClick={() => void toggleDesk()} title="Dyli flota sobre tus programas: te dice el tono de lo que suena, afina y marca el tempo">
-            {onDesk ? 'Guardar a Dyli' : 'Llevar a Dyli al escritorio'}
+            {home === 'app' ? 'Llevar a Dyli al escritorio' : 'Traer a Dyli aquí'}
           </button>
         )}
       </div>

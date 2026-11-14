@@ -256,7 +256,12 @@ function buildLayers(S: number): Layers {
   return { under, over, blobs, aura, shadow, crest, R };
 }
 
-type Gesture = 'look' | 'hop' | 'glance' | 'wink' | 'curious';
+/* Gestos de cuando está tranquilo. Nuevos (12-nov): «dance» (bailecito: se balancea y da dos saltitos), «peck» (dos
+   picotazos rápidos hacia abajo, como un pollito), «stretch» (se estira hacia arriba entornando los ojos, como un
+   bostezo) y «shake» (sacude la cabeza y la cresta se bambolea). Todos con los mismos muelles: se ven blanditos. */
+/** Efectos que salen alrededor de Dyli (notas, destellos, corazones, «!»/«?»). */
+type FxKind = 'note' | 'spark' | 'heart' | 'mark';
+type Gesture = 'look' | 'hop' | 'glance' | 'wink' | 'curious' | 'dance' | 'peck' | 'stretch' | 'shake';
 
 export function Mascot({
   size = 72,
@@ -277,6 +282,7 @@ export function Mascot({
   calm?: boolean;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const glRef = useRef<HTMLCanvasElement>(null);
   const stateRef = useRef(getState);
   stateRef.current = getState;
@@ -334,6 +340,12 @@ export function Mascot({
       lastReact: 0,
       hops: 0, // saltitos que le quedan (celebrar)
       celebUntil: 0, // celebrando (ojos felices, vaivén)
+      laughUntil: 0, // se ríe a carcajadas
+      angryUntil: 0, // se enoja (se pone rojo)
+      cryUntil: 0, // llora (lágrimas 3D)
+      anger: 0, // 0-1, suavizado (para el color de la cara)
+      cry: 0, // 0-1, suavizado (para las lágrimas)
+      dance: 0, // 0-1: bailando al ritmo de lo que suena
       loveUntil: 0,
       questionUntil: 0,
       qDir: 1,
@@ -345,11 +357,11 @@ export function Mascot({
       dizzyUntil: 0,
       excitedUntil: 0,
       brow: 0, // cuánto se ven las cejas (0-1)
-      browKind: 'raised' as 'raised' | 'worried' | 'focused',
+      browKind: 'raised' as 'raised' | 'worried' | 'focused' | 'angry',
       wig: 0, // meneo de alegría (afinada)
       pokes: [] as number[],
       lastHover: 0,
-      fx: [] as { k: 'note' | 'spark' | 'heart' | 'mark'; x: number; y: number; vx: number; vy: number; born: number; life: number; ch?: string; red?: boolean; size: number }[],
+      fx: [] as { k: FxKind; x: number; y: number; vx: number; vy: number; born: number; life: number; ch?: string; red?: boolean; size: number }[],
       zs: [] as { born: number; x: number; s: number }[],
       aura: 0,
       blinkAt: t0 + 2500,
@@ -365,6 +377,23 @@ export function Mascot({
       gesture: null as null | { kind: Gesture; at: number; dir: number },
       nextGesture: t0 + 5000 + Math.random() * 4000,
     };
+    // Diagnóstico (solo con «imelody.debug» = 1): lanzar un gesto a mano para verlo.
+    try {
+      if (localStorage.getItem('imelody.debug') === '1')
+        (window as unknown as { __dyliGesture?: (k: Gesture) => void }).__dyliGesture = (kind) => {
+          a.gesture = { kind, at: performance.now(), dir: 1 };
+          if (kind === 'dance' && a.jump === 0) {
+            a.jv = 1.1;
+            a.hops = 1;
+          }
+          if (kind === 'hop' && a.jump === 0) a.jv = 1.3;
+          if (kind === 'shake') a.crestRv += 6;
+        };
+      if (localStorage.getItem('imelody.debug') === '1') (window as unknown as { __dyliReact?: (k: string) => void }).__dyliReact = (k) => mascot.react(k as never);
+      if (localStorage.getItem('imelody.debug') === '1') (window as unknown as { __dyliBeat?: () => void }).__dyliBeat = () => mascot.beat(false);
+    } catch {
+      /* sin almacenamiento */
+    }
     let raf = 0;
     let last = performance.now();
     let drawnAt = 0;
@@ -423,7 +452,7 @@ export function Mascot({
         a.sqv -= 2;
       }
       // Efectos alrededor (notas, destellos, corazones, «!»/«?»): pocos y baratos.
-      const spawn = (k: 'note' | 'spark' | 'heart' | 'mark', n: number, extra: { ch?: string; red?: boolean } = {}) => {
+      const spawn = (k: FxKind, n: number, extra: { ch?: string; red?: boolean } = {}) => {
         for (let i = 0; i < n && a.fx.length < 36; i++) {
           // Destellos: estallan hacia fuera desde el borde del cuerpo; notas y corazones suben desde encima de la cabeza.
           const ang = k === 'spark' ? -Math.PI / 2 + (Math.random() - 0.5) * 3.4 : -Math.PI / 2 + (Math.random() - 0.5) * (k === 'mark' ? 0 : 1.4);
@@ -498,6 +527,25 @@ export function Mascot({
         } else if (kind === 'excited') {
           a.excitedUntil = now + 700;
           leap(1.1);
+        } else if (kind === 'laugh') {
+          // Se ríe a carcajadas: ojos ^^ cerrados, abre y cierra el pico, rebota y se bambolea.
+          a.laughUntil = now + 2200;
+          a.hops = 2;
+          leap(1.3);
+          a.crestRv += 4;
+        } else if (kind === 'angry') {
+          // Se enoja: se pone rojo, frunce el ceño, entorna los ojos, se infla y tiembla.
+          a.angryUntil = now + 2300;
+          a.sqv += 3;
+          a.brow = 1;
+          a.browKind = 'angry';
+          a.crestRv += 5;
+        } else if (kind === 'cry') {
+          // Llora: ojos apretados, cejas de pena, lágrimas que le caen por las mejillas, se desinfla y solloza.
+          a.cryUntil = now + 3400;
+          a.sqv += 1.5;
+          a.brow = 1;
+          a.browKind = 'worried';
         }
       };
       if (!calm && mascot.reaction && mascot.reaction.at > a.lastReact) {
@@ -512,10 +560,14 @@ export function Mascot({
         a.lastPoke = pokeRef.current;
         // Cuántas veces seguidas lo tocas: 1 sorpresa, 2-3 cariño, 4 o más se marea.
         a.pokes = [...a.pokes.filter((t) => now - t < 2500), now];
-        if (a.pokes.length >= 4) mascot.react('dizzy');
+        // Cosquillas: al tercer toque se ríe; al cuarto, se marea.
+        // Si estaba dormido, despertarlo le enfada (un poco, de broma).
+        if (a.sleep > 0.6 && a.pokes.length === 1) mascot.react('angry');
+        else if (a.pokes.length >= 4) mascot.react('dizzy');
+        else if (a.pokes.length === 3) mascot.react('laugh');
         else if (a.pokes.length >= 2) mascot.react('love');
         else mascot.react('surprise');
-        a.surprise = 1;
+        if (!(a.sleep > 0.6 && a.pokes.length === 1)) a.surprise = 1;
         a.sqv += 5; // al tocarlo, se aplasta como un squishy…
         a.crestRv += 7 * (Math.random() < 0.5 ? -1 : 1);
         if (a.jump === 0) a.jv = 1.6; // …y rebota
@@ -523,10 +575,15 @@ export function Mascot({
       }
       if (mood === 'tuned' && a.jump === 0 && Math.random() < dt * 0.5) a.jv = 1.4;
       if (!sleepy && mood === 'idle' && !busy && now > a.nextGesture) {
-        const kinds: Gesture[] = ['look', 'glance', 'hop', 'wink', 'curious', 'look'];
+        const kinds: Gesture[] = ['look', 'glance', 'hop', 'wink', 'curious', 'look', 'dance', 'peck', 'stretch', 'shake'];
         const kind = kinds[Math.floor(Math.random() * kinds.length)]!;
         a.gesture = { kind, at: now, dir: Math.random() < 0.5 ? -1 : 1 };
         if (kind === 'hop' && a.jump === 0) a.jv = 1.3;
+        if (kind === 'dance' && a.jump === 0) {
+          a.jv = 1.1;
+          a.hops = 1;
+        }
+        if (kind === 'shake') a.crestRv += 6 * (Math.random() < 0.5 ? -1 : 1);
         a.nextGesture = now + 7000 + Math.random() * 6000;
       }
       const g = a.gesture && now - a.gesture.at < 1800 ? a.gesture : null;
@@ -549,7 +606,18 @@ export function Mascot({
         }
       }
       // Gelatina: muelle poco amortiguado (tiembla un par de veces y vuelve al círculo).
-      [a.sq, a.sqv] = spring(a.sq, a.sqv, a.jv > 0.4 ? -0.035 : 0, 12, dt, 0.36);
+      // Estirarse (gesto «stretch»): se alarga despacio hacia arriba y vuelve con un temblor de gelatina.
+      const stretchSq = g?.kind === 'stretch' ? -0.05 * Math.sin(Math.PI * Math.min(1, gp * 1.4)) : 0;
+      // Picotazos: dos aplastones rápidos al bajar la cabeza.
+      if (g?.kind === 'peck' && gp < 0.5) a.sqv += Math.max(0, Math.sin(gp * Math.PI * 8)) * 18 * dt;
+      // Emociones: orgullo (saca pecho: más alto), enfado (se infla a lo ancho), vergüenza (se encoge un poco).
+      const emoSq =
+        now < a.angryUntil ? 0.07 + 0.012 * Math.sin(a.t * 40) // se infla de rabia y tiembla
+        : now < a.cryUntil ? 0.035 + 0.015 * Math.max(0, Math.sin(a.t * 7)) // desinflado, sollozando
+        : now < a.laughUntil ? 0.035 * Math.abs(Math.sin(a.t * 13)) // carcajadas
+        : a.dance > 0.05 ? 0.03 * a.dance * Math.max(0, 1 - ((performance.now() - mascot.beatAt) / Math.max(200, mascot.beatGap)) * 2)
+        : 0;
+      [a.sq, a.sqv] = spring(a.sq, a.sqv, a.jv > 0.4 ? -0.035 : stretchSq + emoSq, 12, dt, 0.36);
       a.sq = Math.max(-0.055, Math.min(0.2, a.sq)); // al estirarse (saltando) poco: si no, parece un huevo
       [a.pulse, a.pv] = spring(a.pulse, a.pv, 0, 14, dt, 0.5);
       let ltx = look.tx;
@@ -560,8 +628,16 @@ export function Mascot({
       else if (sleepy) [ltx, lty] = [0, 0.3];
       else if (now < a.sadUntil) [ltx, lty] = [0.15, 0.55];
       else if (now < a.questionUntil) [ltx, lty] = [0.35 * a.qDir, -0.25];
+      else if (now < a.angryUntil) [ltx, lty] = [0.2 * Math.sin(a.t * 3), 0.2];
+      else if (now < a.cryUntil) [ltx, lty] = [0.1 * Math.sin(a.t * 1.3), 0.45];
+      else if (now < a.laughUntil) [ltx, lty] = [0, -0.3];
+      else if (a.dance > 0.05) [ltx, lty] = [0.35 * a.dance * Math.cos(Math.PI * (mascot.beatCount + Math.min(1, (performance.now() - mascot.beatAt) / Math.max(200, mascot.beatGap)))), -0.1];
       else if (g?.kind === 'look') [ltx, lty] = [Math.sin(gp * Math.PI * 2) * 0.9 * g.dir, 0];
       else if (g?.kind === 'glance') [ltx, lty] = [0.7 * g.dir * Math.sin(Math.PI * gp), -0.3 * Math.sin(Math.PI * gp)];
+      else if (g?.kind === 'peck') [ltx, lty] = [0.1 * g.dir, gp < 0.5 ? 0.9 * Math.max(0, Math.sin(gp * Math.PI * 8)) : 0];
+      else if (g?.kind === 'shake') [ltx, lty] = [0.75 * Math.sin(gp * Math.PI * 8) * (1 - gp), 0];
+      else if (g?.kind === 'stretch') [ltx, lty] = [0, -0.6 * Math.sin(Math.PI * gp)];
+      else if (g?.kind === 'dance') [ltx, lty] = [0.5 * Math.sin(gp * Math.PI * 6), -0.15];
       else if (now - look.at > 6000) [ltx, lty] = [0.15 * Math.sin(a.t * 0.35), 0];
       [a.lx, a.lxv] = spring(a.lx, a.lxv, ltx, 7.5, dt);
       [a.ly, a.lyv] = spring(a.ly, a.lyv, lty, 7.5, dt);
@@ -578,11 +654,19 @@ export function Mascot({
         : now < a.loveUntil ? 0.13 * Math.sin(a.t * 4.5)
         : dz > 0 ? 0.2 * dz * Math.sin(a.t * 7)
         : now < a.sadUntil ? -0.07
+        : now < a.laughUntil ? 0.13 * Math.sin(a.t * 17)
+        : now < a.angryUntil ? 0.05 * Math.sin(a.t * 30)
+        : now < a.cryUntil ? 0.035 * Math.sin(a.t * 7)
+        : a.dance > 0.05 ? 0.16 * a.dance * Math.cos(Math.PI * (mascot.beatCount + Math.min(1, (performance.now() - mascot.beatAt) / Math.max(200, mascot.beatGap))))
+        : g?.kind === 'dance' ? 0.17 * Math.sin(gp * Math.PI * 6)
         : a.lx * 0.06 + a.wig * 0.06 * Math.sin(a.t * 11);
       [a.roll, a.rollv] = spring(a.roll, a.rollv, rollT, 9, dt, 0.32);
       a.roll = Math.max(-0.35, Math.min(0.35, a.roll));
       const eyeTarget = mood === 'thinking' ? 0.62 : mood === 'listening' ? 0.8 + st.level * 0.45 : mood === 'sharp' || mood === 'flat' ? 0.85 : 1;
-      [a.eyeH, a.eyeHv] = spring(a.eyeH, a.eyeHv, eyeTarget, 16, dt, 0.6);
+      // Al estirarse entorna los ojos (como un bostezo).
+      // Al estirarse entorna los ojos; enojado, los entorna con rabia.
+      const eyeWant = now < a.angryUntil ? eyeTarget * 0.5 : g?.kind === 'stretch' ? eyeTarget * (1 - 0.65 * Math.sin(Math.PI * gp)) : eyeTarget;
+      [a.eyeH, a.eyeHv] = spring(a.eyeH, a.eyeHv, eyeWant, 16, dt, 0.6);
       const auraTarget = (mood === 'thinking' || busy ? 0.9 : mood === 'listening' ? 0.35 + st.level * 0.6 : mood === 'tuned' ? 1 : mood === 'sharp' || mood === 'flat' ? 0.4 : sleepy ? 0.05 : 0.28) * (st.halo ?? 1);
       a.aura += (auraTarget - a.aura) * (1 - Math.exp(-dt * 2.5));
       const flowTarget = mood === 'thinking' || busy ? 2.2 : mood === 'listening' ? 1 + st.level * 2 : sleepy ? 0.15 : 0.5;
@@ -594,8 +678,14 @@ export function Mascot({
       a.sad += ((now < a.sadUntil ? 1 : 0) - a.sad) * (1 - Math.exp(-dt * 4));
       // Cejas: aparecen con la sorpresa, la duda, la tristeza, el afinador fuera de nota y al pensar.
       const browWant =
-        a.surprise > 0.3 ? 'raised' : a.sad > 0.3 || mood === 'sharp' || mood === 'flat' || now - a.lastReact < 1500 && mascot.reaction?.kind === 'question' ? 'worried' : mood === 'thinking' || busy ? 'focused' : null;
+        now < a.angryUntil ? 'angry' : now < a.cryUntil ? 'worried' : a.surprise > 0.3 ? 'raised' : a.sad > 0.3 || mood === 'sharp' || mood === 'flat' || now - a.lastReact < 1500 && mascot.reaction?.kind === 'question' ? 'worried' : mood === 'thinking' || busy ? 'focused' : null;
       if (browWant) a.browKind = browWant;
+      // Emociones suavizadas (el color de la cara y las lágrimas entran y salen poco a poco).
+      a.anger += ((now < a.angryUntil ? 1 : 0) - a.anger) * (1 - Math.exp(-dt * 6));
+      a.cry += ((now < a.cryUntil ? 1 : 0) - a.cry) * (1 - Math.exp(-dt * 4));
+      // Baila mientras le llegan pulsos (metrónomo, «¿Qué suena?»): hasta 1,6 pulsos sin ninguno, sigue bailando.
+      const dancing = !sleepy && mascot.beatGap > 0 && performance.now() - mascot.beatAt < mascot.beatGap * 1.6;
+      a.dance += ((dancing ? 1 : 0) - a.dance) * (1 - Math.exp(-dt * 5));
       a.brow += ((browWant ? 1 : 0) - a.brow) * (1 - Math.exp(-dt * 8));
       a.wig += ((mood === 'tuned' ? 1 : 0) - a.wig) * (1 - Math.exp(-dt * 4));
       if (now > a.blinkAt) {
@@ -618,6 +708,15 @@ export function Mascot({
       const ground = S * 0.56 + R0 * 1.12;
       const cy = ground - R * sy * 1.04 - a.jump * S * 0.14 + Math.sin(a.t * 1.3) * S * 0.01;
 
+      /** Qué ojos pone: mareo ✕, asombro ★, enfado (entornados), felices ^^ (celebrar, cariño, risa, orgullo, vergüenza)… */
+      const eyeFor = (sd: number, winkEye: number): string =>
+        now < a.dizzyUntil ? 'x'
+        : now < a.cryUntil ? 'line'
+        : now < a.celebUntil || now < a.loveUntil || now < a.laughUntil || a.dance > 0.5 ? 'smile'
+        : a.sleep > 0.6 ? 'line'
+        : (winkEye === sd || a.happy > 0.5) && a.sleep < 0.5 ? 'smile'
+        : a.surprise > 0.4 ? 'round'
+        : 'capsule';
       let fxS = cx;
       let fyS = cy;
       if (glr) {
@@ -634,7 +733,7 @@ export function Mascot({
         const bigs: [number, number] = [1, 1];
         [-1, 1].forEach((sd, idx) => {
           const want =
-            now < a.dizzyUntil ? 'x' : now < a.celebUntil || now < a.loveUntil ? 'smile' : a.sleep > 0.6 ? 'line' : (winkEye === sd || a.happy > 0.5) && a.sleep < 0.5 ? 'smile' : a.surprise > 0.4 ? 'round' : 'capsule';
+            eyeFor(sd, winkEye);
           const tr = a.eyeTr[String(sd)]!;
           if (want !== tr.to) {
             tr.from = tr.to;
@@ -670,16 +769,19 @@ export function Mascot({
           eyeH: a.eyeH,
           blink: a.blink,
           sad: a.sad,
-          happy: Math.max(a.happy, now < a.loveUntil ? 1 : 0, now < a.celebUntil ? 1 : 0),
+          // Mejillas: también con risa, orgullo y, sobre todo, vergüenza (colorado).
+          happy: Math.max(a.happy, now < a.loveUntil || now < a.celebUntil || now < a.laughUntil ? 1 : 0, a.dance * 0.6),
           roll: a.roll,
-          beakOpen: Math.max(mascot.beakOpen(now), a.surprise > 0.4 ? 0.8 : 0, now < a.celebUntil ? 0.55 : 0, mood === 'listening' ? Math.min(1, st.level * 1.6) : 0),
+          beakOpen: Math.max(mascot.beakOpen(now), a.surprise > 0.4 ? 0.8 : 0, now < a.celebUntil ? 0.55 : 0, now < a.laughUntil ? 0.35 + 0.35 * Math.sin(a.t * 22) : 0, now < a.cryUntil ? 0.12 + 0.08 * Math.sin(a.t * 7) : 0, mood === 'listening' ? Math.min(1, st.level * 1.6) : 0),
           crestAngle: a.lx * 0.3 + a.crestR + wave + droop,
           crestLag: a.crestY * 0.18,
           aura: Math.min(1, a.aura),
           groundY: ground * SS,
           shadowScale: Math.max(0.35, 1 - a.jump * 0.6) * (1 + a.sq * 0.6),
           shadowAlpha: Math.max(0.35, 1 - a.jump * 0.6),
-          browKind: a.browKind === 'raised' ? 0 : a.browKind === 'worried' ? 1 : 2,
+          browKind: a.browKind === 'raised' ? 0 : a.browKind === 'worried' ? 1 : a.browKind === 'angry' ? 3 : 2,
+          // Emociones en el cuerpo 3D: rojo de enfado y lágrimas que caen (fase continua).
+          mood: [a.anger, a.cry, (a.t * 0.55) % 1],
           brow: a.sleep > 0.5 ? 0 : a.brow,
         });
       } else {
@@ -843,7 +945,7 @@ export function Mascot({
       };
       for (const sd of [-1, 1]) {
         const want =
-          now < a.dizzyUntil ? 'x' : now < a.celebUntil || now < a.loveUntil ? 'smile' : a.sleep > 0.6 ? 'line' : (winkEye === sd || a.happy > 0.5) && a.sleep < 0.5 ? 'smile' : a.surprise > 0.4 ? 'round' : 'capsule';
+          eyeFor(sd, winkEye);
         const tr = a.eyeTr[String(sd)]!;
         if (want !== tr.to) {
           tr.from = tr.to;
@@ -962,7 +1064,8 @@ export function Mascot({
           const x = cx + (f.x + f.vx * secs + (f.k === 'note' || f.k === 'heart' ? Math.sin(secs * 2.6 + f.x * 4) * 0.05 : 0)) * R0;
           // Notas y corazones: desde la altura de reposo de Dyli (si siguieran a `cy`, saltarían con él al celebrar).
           const baseY = f.k === 'note' || f.k === 'heart' ? ground - R0 * 1.04 : cy;
-          const y = baseY + (f.y + f.vy * secs - (f.k === 'spark' ? -0.6 * secs * secs : 0)) * R0;
+          const grav = f.k === 'spark' ? 0.6 : 0;
+          const y = baseY + (f.y + f.vy * secs + grav * secs * secs) * R0;
           const alpha = p < 0.12 ? p / 0.12 : 1 - Math.pow((p - 0.12) / 0.88, 1.5);
           ctx.globalAlpha = Math.max(0, alpha);
           const col = f.red ? '#ec4a63' : '#f3f0ea';
@@ -1052,8 +1155,14 @@ export function Mascot({
       }
     };
     raf = requestAnimationFrame(draw);
+    // Oculto hasta tener ya pintados sus primeros fotogramas: un lienzo 3D recién creado puede verse un instante en
+    // blanco (salía un recuadro al salir del huevo).
+    const root = rootRef.current;
+    if (root) root.style.opacity = '0';
+    let reveal = requestAnimationFrame(() => (reveal = requestAnimationFrame(() => (reveal = requestAnimationFrame(() => root && (root.style.opacity = ''))))));
     return () => {
       cancelAnimationFrame(raf);
+      cancelAnimationFrame(reveal);
       io.disconnect();
       glr?.dispose();
       window.removeEventListener('pointermove', onMove);
@@ -1065,7 +1174,7 @@ export function Mascot({
     onClick?.();
   };
   return (
-    <div className={className} style={{ position: 'relative', width: size, height: size, cursor: 'pointer' }} onClick={click} onPointerEnter={() => (hoverRef.current = performance.now())} title={title} aria-hidden={!title}>
+    <div ref={rootRef} className={className} style={{ position: 'relative', width: size, height: size, cursor: 'pointer' }} onClick={click} onPointerEnter={() => (hoverRef.current = performance.now())} title={title} aria-hidden={!title}>
       <canvas ref={glRef} style={{ position: 'absolute', inset: 0, width: size, height: size }} />
       <canvas ref={ref} style={{ position: 'absolute', inset: 0, width: size, height: size }} />
     </div>
@@ -1152,9 +1261,3 @@ export function mascotPortrait(size: number): HTMLCanvasElement {
   return c;
 }
 
-// Diagnóstico (solo con «imelody.debug» = 1): el retrato en PNG, para generar el logo desde la mascota.
-try {
-  if (localStorage.getItem('imelody.debug') === '1') (window as unknown as { __mascotPortrait?: (n: number) => string }).__mascotPortrait = (n) => mascotPortrait(n).toDataURL('image/png');
-} catch {
-  /* sin almacenamiento */
-}

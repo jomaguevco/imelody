@@ -13,7 +13,7 @@ const OL = require('./lyricsOnline.cjs');
 const MEDIA_EXTENSIONS = ['.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v', '.mp3', '.wav', '.flac', '.m4a', '.ogg', '.aac', '.opus'];
 const VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov', '.m4v', '.mkv'];
 const STEMS = ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other'];
-const STEM_NAME = { vocals: 'voz', bass: 'bajo', guitar: 'guitarras', piano: 'piano', other: 'otros instrumentos', violin: 'violín' };
+const STEM_NAME = { vocals: 'voz', bass: 'bajo', guitar: 'guitarras', piano: 'piano', other: 'otros instrumentos', violin: 'violín', ukulele: 'ukelele' };
 const mediaDir = () => T.documentsDir('Videos');
 
 /* ---------------- Descargas: yt-dlp propio y al día ---------------- */
@@ -225,6 +225,12 @@ async function processEntry(id) {
     update({ progress: 'Sacando la partitura del violín…' });
     await stemNotesJob(id, 'violin').catch(() => null);
   }
+  if (inst?.instruments?.some((i) => i.id === 'ukelele')) {
+    update({ progress: 'Transcribiendo el ukelele…' });
+    await stemNotesJob(id, 'ukulele').catch(() => null);
+  }
+  update({ progress: 'Buscando una tablatura en la imagen del vídeo…' });
+  await videoTabJob(id).catch(() => null);
   update({ status: 'ready', progress: '', stems });
   // La letra, sola (la canción ya se puede abrir mientras se saca).
   if (stems.includes('vocals')) await lyricsJob(id).catch(() => {});
@@ -277,17 +283,17 @@ function hqJob(id) {
     });
   return hqStatus(id);
 }
-const NOTE_STEMS = ['guitar', 'bass', 'piano', 'vocals', 'other', 'violin'];
+const NOTE_STEMS = ['guitar', 'bass', 'piano', 'vocals', 'other', 'violin', 'ukulele'];
 /** Notas que no salen de su propia pista: el violín se saca de «otros» siguiendo su altura (violin_notes.py). */
 // El piano se saca de la mezcla con su modelo propio (piano_notes.py): la pista «piano» de Demucs pierde
 // las notas que el separador manda a otras pistas (banco: F1 0,54 antes, 0,93 ahora).
 // La voz con CREPE (vocal_melody.py): barras del karaoke más fieles a lo que se canta que Basic Pitch.
-const NOTE_SOURCE = { violin: { stem: 'other', script: 'violin_notes.py' }, piano: { stem: 'mix', script: 'piano_notes.py' }, vocals: { stem: 'vocals', script: 'vocal_melody.py' } };
+const NOTE_SOURCE = { ukulele: { stem: 'mix', script: 'stem_notes.py' }, violin: { stem: 'other', script: 'violin_notes.py' }, piano: { stem: 'mix', script: 'piano_notes.py' }, vocals: { stem: 'vocals', script: 'vocal_melody.py' } };
 /**
  * Versión del análisis de cada pista: si cambia, las canciones viejas se rehacen solas. «silent-1»: una
  * pista casi vacía ya no se transcribe (Basic Pitch inventaba cientos de notas con el ruido del separador).
  */
-const NOTES_VERSION = { guitar: 'layers-2', bass: 'silent-1', vocals: 'crepe-1', other: 'silent-1', piano: 'bytedance-2' };
+const NOTES_VERSION = { ukulele: 'uke-1', guitar: 'kong-2', bass: 'silent-1', vocals: 'crepe-1', other: 'silent-1', piano: 'bytedance-2' };
 
 function stemNotesJob(id, stem) {
   if (!NOTE_STEMS.includes(stem)) return Promise.reject(new Error('Pista no válida.'));
@@ -375,6 +381,56 @@ function instrumentsJob(id) {
     );
   }
   return instrumentJobs.get(id);
+}
+
+/* ---------------- Tablatura que se ve en el vídeo ---------------- */
+// Muchos covers (de ukelele, de guitarra) llevan la partitura y la TAB sobreimpresas. tools/tab_from_video.py
+// las lee de la imagen (cuerda y traste exactos, compás a compás) y saca cuándo suena cada número de la marca
+// de «ya tocado» del vídeo; luego cada número se alinea con la misma nota que oye la red en el audio. Es
+// mucho más exacto que transcribir de oído: se guarda en video-tab.json y la app la muestra la primera.
+const VIDEO_TAB_VERSION = 1;
+const videoTabJobs = new Map();
+function videoTabJob(id) {
+  const dir = entryDir(id);
+  const cache = path.join(dir, 'video-tab.json');
+  const cached = T.readJson(cache, null);
+  if (cached && cached.version === VIDEO_TAB_VERSION && cached.aligned !== undefined) return Promise.resolve(cached);
+  const meta = T.readJson(path.join(dir, 'meta.json'), null);
+  const video = meta?.video && fs.existsSync(meta.video) ? meta.video : null;
+  const ffmpeg = T.findOnPath('ffmpeg.exe');
+  if (!video || !ffmpeg || !fs.existsSync(T.PYTHON)) return Promise.resolve(null);
+  if (!videoTabJobs.has(id)) {
+    videoTabJobs.set(
+      id,
+      (async () => {
+        await T.runTool(T.PYTHON, [T.toolScript('tab_from_video.py'), video, ffmpeg, cache], { timeoutMs: 30 * 60 * 1000 });
+        let data = T.readJson(cache, null);
+        if (!data?.found) {
+          T.writeJson(cache, { found: false, version: VIDEO_TAB_VERSION, aligned: 0 });
+          return T.readJson(cache, null);
+        }
+        // Las notas que oye la red, del mismo instrumento, para afinar el momento de cada número.
+        const heard = data.instrument === 'ukulele' ? await stemNotesJob(id, 'ukulele').catch(() => null) : await stemNotesJob(id, 'guitar').catch(() => null);
+        const heardFile = path.join(dir, data.instrument === 'ukulele' ? 'ukulele-notes.json' : 'guitar-notes.json');
+        if (heard?.notes?.length && fs.existsSync(heardFile)) {
+          await T.runTool(T.PYTHON, [T.toolScript('tab_from_video.py'), '--align', cache, heardFile], { timeoutMs: 10 * 60 * 1000 }).catch((e) => console.error('Alinear TAB:', e));
+        }
+        data = T.readJson(cache, null);
+        if (data) {
+          data.version = VIDEO_TAB_VERSION;
+          data.aligned ??= 0;
+          T.writeJson(cache, data);
+        }
+        return data;
+      })()
+        .catch((err) => {
+          console.error('TAB del vídeo:', err);
+          return null;
+        })
+        .finally(() => videoTabJobs.delete(id)),
+    );
+  }
+  return videoTabJobs.get(id);
 }
 
 /* ---------------- Letra: oficial (LRCLIB) y transcrita de la voz (Whisper) ---------------- */
@@ -549,6 +605,7 @@ function registerMedia() {
     return true;
   });
   ipcMain.handle('media:instruments', (_e, id) => instrumentsJob(String(id)));
+  ipcMain.handle('media:video-tab', (_e, id) => videoTabJob(String(id)));
   // Notas corregidas a mano (<pista>-notes-edited.json, p. ej. el violín). Es un archivo aparte:
   // recalcular las automáticas (<pista>-notes.json) nunca lo toca. Guardar null es «volver a la
   // automática»: las correcciones no se borran, pasan a <pista>-notes-edited.bak.json.

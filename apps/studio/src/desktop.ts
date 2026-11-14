@@ -116,7 +116,7 @@ interface MediaBridge {
   hqNotes?(id: string): Promise<HqStatus>;
   hqReset?(id: string): Promise<HqStatus>;
   onHqChanged?(fn: (st: HqStatus & { id: string }) => void): () => void;
-  stemNotes?(id: string, stem: 'guitar' | 'bass' | 'piano' | 'vocals' | 'other' | 'violin'): Promise<{
+  stemNotes?(id: string, stem: 'guitar' | 'bass' | 'piano' | 'vocals' | 'other' | 'violin' | 'ukulele'): Promise<{
     model: string;
     notes: [number, number, number, number][];
     /** Guitarra: las notas de la solista, si el estéreo permitió separarla. */
@@ -133,6 +133,8 @@ interface MediaBridge {
    */
   /** Qué instrumentos suenan en la canción y cuándo (clasificador AudioSet sobre las pistas separadas). */
   instruments?(id: string): Promise<{ instruments: SongInstrument[] } | null>;
+  /** La tablatura que se ve en la imagen del vídeo (leída de los fotogramas), o { found: false }. */
+  videoTab?(id: string): Promise<import('@imelody/core').VideoTabFile | null>;
   /** Análisis guardado (acordes, tempo, compases…) con la versión que lo hizo, o null. */
   analysis?(id: string): Promise<{ version: number; result: import('./mediaAnalysis.worker').MediaAnalysisResult } | null>;
   saveAnalysis?(id: string, data: { version: number; result: import('./mediaAnalysis.worker').MediaAnalysisResult }): Promise<boolean>;

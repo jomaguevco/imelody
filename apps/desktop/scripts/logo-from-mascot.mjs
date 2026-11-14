@@ -1,5 +1,5 @@
 // El logo de iMelody sale de la propia mascota: pide a la app (abierta con --remote-debugging-port y
-// localStorage «imelody.debug» = 1) el retrato de Pío dibujado por su mismo código (mascotPortrait) en cada
+// localStorage «imelody.debug» = 1) el retrato de Dyli pintado por su mismo motor 3D (mascot/portrait.ts) en cada
 // tamaño, y escribe:
 //   apps/studio/public/icon.svg y icon.png (256), apps/desktop/renderer/icon.svg,
 //   apps/desktop/assets/icon.png (1024) e icon.ico (16..256).

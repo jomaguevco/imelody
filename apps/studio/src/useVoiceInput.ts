@@ -5,13 +5,27 @@
  * Solo mide la altura de la voz (YIN, ~40 ms): responde enseguida.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SongBleedGate, estimatePitch } from '@imelody/core';
+import { MicBleedCanceller, SongBleedGate, VOICE_TEST, type VoiceProfile, type VoiceTestFrame, analyzeVoiceTest, estimatePitch, voiceSettings } from '@imelody/core';
 import { type InputChannel, LiveInput, LiveInputError, isVirtualInput, listAudioInputs, pickWorkingAudioInput } from '@imelody/audio';
 import { useDeviceChanges } from './useDeviceChanges';
 
 const DEVICE_KEY = 'imelody.sing.device';
 const CHANNEL_KEY = 'imelody.sing.channel';
-const ECHO_KEY = 'imelody.sing.echo';
+/** El resultado de la prueba de voz (ver voiceProfile.ts en el núcleo). */
+const PROFILE_KEY = 'imelody.sing.voiceProfile';
+const loadProfile = (): VoiceProfile | null => {
+  try {
+    return JSON.parse(localStorage.getItem(PROFILE_KEY) ?? 'null') as VoiceProfile | null;
+  } catch {
+    return null;
+  }
+};
+/* Clave nueva (antes «imelody.sing.echo», encendida por defecto). Medido de punta a punta en el portátil del usuario
+   (la canción por los altavoces y una voz desde otro programa, 4 pruebas de cada): con la cancelación de eco de
+   Windows llegaban a la bola del 40 al 99 % de las notas (imprevisible: a veces se tragaba la voz, a veces dejaba
+   pasar la canción, hasta 15 de 33 huecos); sin ella, 93-98 % y la canción no se coló (0-2 de 34): los filtros del
+   karaoke (espectro y nivel frente a la canción) lo hacen mejor. Así que apagada por defecto. */
+const ECHO_KEY = 'imelody.sing.echo2';
 
 const get = (k: string) => {
   try {
@@ -59,7 +73,7 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
   const [devices, setDevices] = useState<{ id: string; label: string }[]>([]);
   const [deviceLabel, setDeviceLabelState] = useState<string>(() => get(DEVICE_KEY) ?? '');
   /** Quitar del micro la música que suena por los altavoces (cancelación de eco del sistema). */
-  const [echo, setEchoState] = useState<boolean>(() => get(ECHO_KEY) !== 'off');
+  const [echo, setEchoState] = useState<boolean>(() => get(ECHO_KEY) === 'on');
   const [channel, setChannelState] = useState<InputChannel>(() => {
     const c = get(CHANNEL_KEY);
     return c === '1' ? 1 : c === 'auto' ? 'auto' : 0;
@@ -67,6 +81,10 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
 
   /** Falta la interfaz elegida (p. ej. la UMC22 desenchufada) y se está usando el micro predeterminado. */
   const [fallback, setFallback] = useState(false);
+  /** Tu prueba de voz (o null si aún no la hiciste) y los ajustes que salen de ella. */
+  const [profile, setProfile] = useState<VoiceProfile | null>(loadProfile);
+  const gateRef = useRef<number | null>(voiceSettings(profile).gateDb);
+  gateRef.current = voiceSettings(profile).gateDb;
   /** El micro que se abrió de verdad (para decirlo en pantalla). */
   const [using, setUsing] = useState<string | null>(null);
   /** El micro oye mucho la canción (altavoces cerca, sin auriculares): mejor con auriculares. */
@@ -126,6 +144,17 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
       const refBuf = new Float32Array(2048);
       // ¿Tu voz o la canción colada? Comparando el espectro del micro con el de lo que suena (sin aprender nada).
       const bleed = new SongBleedGate(16);
+      /* Y además se RESTA la canción del micro antes de buscar tu nota (aviso + filtro, elegido por el usuario el
+         13-nov-2026). Medido con un violín real como «voz» y otra pieza por altavoz + sala simulados (scratchpad
+         bleed/bench.mjs, 6 mezclas): notas bien leídas con la voz tan fuerte como la canción colada 11-19 % → 67-85 %,
+         6 dB por debajo 5-9 % → 48-62 %, sin más lecturas falsas en los silencios (0-5 %). Con auriculares restar
+         quitaba 3-5 puntos, así que solo se usa si el micro oye la canción (acoplamiento > −35 dB). */
+      const canceller = new MicBleedCanceller();
+      const useCanceller = (sr: number) => {
+        const r = refLive.current;
+        const c = couplingDb();
+        return !!r && c !== null && c > -35 && r.ctx.sampleRate === sr;
+      };
       // Una voz puntúa alto lectura tras lectura; lo colado, a lo sumo en alguna suelta: cuenta la mediana de las 3 últimas.
       const scores: number[] = [];
       const debug = (() => { try { return localStorage.getItem('imelody.debug') === '1'; } catch { return false; } })();
@@ -176,6 +205,7 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
           if (ref) {
             ref.analyser.getFloatTimeDomainData(refBuf);
             bleed.pushReference(refBuf, ref.ctx.sampleRate);
+            if (ref.ctx.sampleRate === frame.sampleRate && frame.samples.length === refBuf.length) canceller.pushReference(refBuf);
             let pk = 0;
             for (let i = 0; i < refBuf.length; i++) pk = Math.max(pk, Math.abs(refBuf[i]!));
             recentRef.push(20 * Math.log10(pk + 1e-9));
@@ -184,18 +214,23 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
           }
           /* Se canta si se oye por encima del fondo (8 dB) y de −48 dBFS. Antes 12 dB: con el micro del portátil
              (fondo a −27 dB) se perdía el 20 % de las notas; la claridad de YIN ya descarta el ruido. */
-          if (level < -48 || level < floorDb + 8) {
+          // Con la prueba de voz hecha: tu umbral (entre tu ruido y tu voz), sin bajar del ruido que haya ahora.
+          const gate = gateRef.current;
+          if (gate !== null ? level < Math.max(gate, floorDb + 4) : level < -48 || level < floorDb + 8) {
             if (refDb !== undefined && refDb > -40) {
               coupling.push(level - refDb);
               if (coupling.length > 500) coupling.shift();
             }
+            // Callado es cuando mejor se aprende cómo llega la canción al micro (sin tu voz encima).
+            if (useCanceller(frame.sampleRate)) canceller.process(frame.samples);
             handler.current({ midi: null, level, refDb });
             return;
           }
           /* A media frecuencia de muestreo (24 kHz): la voz no pasa de ~1 kHz y el detector cuesta ~3,5 veces menos (era
              el 14 % del hilo principal, 50 veces por segundo, compitiendo con el dibujo del karaoke). Medido con el
              micro del portátil: 99 % de lecturas y 98 % correctas (a 48 kHz, 99 % y 99 %). */
-          const src = frame.samples;
+          // Con la canción colándose: tu voz sin ella (lo que se lee y se juzga). Sin canción, el micro tal cual.
+          const src = useCanceller(frame.sampleRate) ? canceller.process(frame.samples).samples : frame.samples;
           if (halfBuf.length !== src.length >> 1) halfBuf = new Float32Array(src.length >> 1);
           const half = halfBuf;
           for (let k = 0; k < half.length; k++) half[k] = 0.5 * (src[2 * k]! + src[2 * k + 1]!);
@@ -216,11 +251,14 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
           // Dentro de lo que se cuela normalmente de la canción (altavoces del portátil): es la canción, no tú. Medido en
           // una sesión del usuario sin cantar: 84 lecturas de la canción tomadas por voz; con esto, 8 (las demás, al
           // filtro de espectro).
-          if (midi !== null && cpl !== null && diff !== null && diff < cpl + 2) {
+          // Solo lo que queda claramente POR DEBAJO de lo que se cuela (4 dB): una voz que llega tan fuerte como la canción
+          // colada (micro lejos, altavoces del portátil) la juzga el filtro de espectro, no se tira por nivel. Con +2 dB
+          // se bloqueaban tantas lecturas de la voz como las que pasaban (sesión real del usuario: 99 frente a 127).
+          if (midi !== null && cpl !== null && diff !== null && diff < cpl - 4) {
             handler.current({ midi: null, level, refDb, blocked: true });
             return;
           }
-          const verdict = midi !== null && ref && !clearlyVoice ? bleed.judge(frame.samples, frame.sampleRate, p!.frequency) : null;
+          const verdict = midi !== null && ref && !clearlyVoice ? bleed.judge(src, frame.sampleRate, p!.frequency) : null;
           if (debug && verdict) {
             const w = window as unknown as { __imelodyBleed?: unknown[] };
             (w.__imelodyBleed ??= []).push([Math.round(midi! * 10) / 10, Math.round(verdict.score * 100) / 100, verdict.gain === null ? null : Math.round(verdict.gain * 1000) / 1000, Math.round(level), Math.round(refDb ?? -100)]);
@@ -295,8 +333,66 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
     set(CHANNEL_KEY, String(c));
   };
 
+  /**
+   * Prueba de voz (~10 s): silencio, «aaa» sostenida y sirena. `onTick(segundos)` para guiar en pantalla. Abre el
+   * micro igual que al cantar (misma interfaz, entrada y procesado): lo que mide es lo que el karaoke oirá.
+   */
+  const calibrate = useCallback(
+    async (onTick: (secs: number) => void): Promise<VoiceProfile | null> => {
+      if (inputRef.current) return null;
+      setError(null);
+      const test = new LiveInput();
+      const frames: VoiceTestFrame[] = [];
+      let half = new Float32Array(1024);
+      try {
+        const resolved = await pickWorkingAudioInput(deviceLabel);
+        const t0 = performance.now();
+        await test.start({
+          deviceId: resolved.id,
+          channel: resolved.missing ? 'auto' : channel,
+          voice: echo,
+          frameSize: () => 2048,
+          hopMs: 20,
+          onFrame: (frame) => {
+            const t = (performance.now() - t0) / 1000;
+            const src = frame.samples;
+            if (half.length !== src.length >> 1) half = new Float32Array(src.length >> 1);
+            for (let k = 0; k < half.length; k++) half[k] = 0.5 * (src[2 * k]! + src[2 * k + 1]!);
+            const p = frame.peakDb > -70 ? estimatePitch(half, frame.sampleRate / 2) : null;
+            const midi = p && p.clarity >= 0.75 && p.frequency > 75 && p.frequency < 1050 ? 69 + 12 * Math.log2(p.frequency / 440) : null;
+            frames.push({ t, db: frame.peakDb, midi });
+          },
+        });
+        const t0b = performance.now();
+        while (performance.now() - t0b < VOICE_TEST.total * 1000) {
+          onTick((performance.now() - t0b) / 1000);
+          await new Promise((r) => window.setTimeout(r, 100));
+        }
+      } catch (e) {
+        const kind = e instanceof LiveInputError ? e.kind : 'unknown';
+        setError(ERRORS[kind] ?? 'No se pudo abrir el micrófono.');
+        return null;
+      } finally {
+        test.stop();
+      }
+      const p = analyzeVoiceTest(frames);
+      set(PROFILE_KEY, JSON.stringify(p));
+      setProfile(p);
+      return p;
+    },
+    [deviceLabel, channel, echo],
+  );
+  const forgetProfile = () => {
+    try {
+      localStorage.removeItem(PROFILE_KEY);
+    } catch {
+      /* nada */
+    }
+    setProfile(null);
+  };
+
   useEffect(() => () => inputRef.current?.stop(), []);
   /** Antes de cantar: la interfaz elegida no aparece entre lo conectado. */
   const missingNow = !!deviceLabel && devices.length > 0 && !devices.some((d) => d.label === deviceLabel);
-  return { listening, error, start, stop, devices, deviceLabel, setDevice, channel, setChannel, echo, setEcho, fallback: listening ? fallback : missingNow, isListening, using: listening ? using : null, leaky: listening && leaky };
+  return { listening, error, start, stop, devices, deviceLabel, setDevice, channel, setChannel, echo, setEcho, fallback: listening ? fallback : missingNow, isListening, using: listening ? using : null, leaky: listening && leaky, profile, calibrate, forgetProfile };
 }

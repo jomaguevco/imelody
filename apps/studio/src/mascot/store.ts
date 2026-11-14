@@ -30,7 +30,10 @@ export interface MascotState {
   halo?: number;
 }
 
-export type MascotReaction = 'celebrate' | 'surprise' | 'question' | 'sad' | 'love' | 'dizzy' | 'excited';
+/* Nuevas (12-nov): «wow» (asombro: ojos de estrella y destellos), «laugh» (risa: rebota y salen «ja»), «shy»
+   (vergüenza: se encoge, mira a un lado, colorado), «proud» (orgullo: saca pecho y brilla), «grumpy» (enfado gracioso:
+   se infla y echa humo) y «party» (fiesta: confeti de colores y tres saltos). */
+export type MascotReaction = 'celebrate' | 'surprise' | 'question' | 'sad' | 'love' | 'dizzy' | 'excited' | 'laugh' | 'angry' | 'cry';
 
 export interface MascotStatus {
   /** Lo que dice en su bocadillo. */
@@ -48,6 +51,9 @@ class MascotStore {
   /** Último pulso del metrónomo (performance.now) y si era el primero del compás. */
   beatAt = 0;
   accent = false;
+  /** Tiempo entre pulsos (ms, suavizado) y cuántos van: para bailar al ritmo (0 = no hay ritmo). */
+  beatGap = 0;
+  beatCount = 0;
   /** Un saludo o una reacción corta (al hacer clic, al acabar algo). */
   flash: { text: string; until: number } | null = null;
   /** Momento del último «¡hecho!» (da un salto). */
@@ -91,7 +97,13 @@ class MascotStore {
 
   beat(accent: boolean): void {
     this.asleep = false;
-    this.beatAt = performance.now();
+    const now = performance.now();
+    const gap = now - this.beatAt;
+    // El tempo sale del tiempo entre pulsos (entre 40 y 220 BPM); un pulso suelto tras un silencio no cuenta.
+    if (gap > 270 && gap < 1500) this.beatGap = this.beatGap ? this.beatGap * 0.7 + gap * 0.3 : gap;
+    else if (gap >= 1500) this.beatGap = 0;
+    this.beatCount++;
+    this.beatAt = now;
     this.accent = accent;
   }
 
@@ -145,7 +157,7 @@ class MascotStore {
     this.asleep = false;
     this.reaction = { kind, at: performance.now() };
     if (withSound) {
-      const s: Partial<Record<MascotReaction, ChirpKind>> = { celebrate: 'tuned', surprise: 'pip', question: 'flat', sad: 'sleep', love: 'happy', dizzy: 'sharp', excited: 'pip' };
+      const s: Partial<Record<MascotReaction, ChirpKind>> = { celebrate: 'tuned', surprise: 'pip', question: 'flat', sad: 'sleep', love: 'happy', dizzy: 'sharp', excited: 'pip', laugh: 'happy', angry: 'sharp', cry: 'sleep' };
       if (s[kind]) this.sound(s[kind]!);
     }
   }

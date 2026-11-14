@@ -49,6 +49,8 @@ export interface TabEvent {
    * se tocan ahí. Así un arpegio sale de la forma del acorde, como lo toca un guitarrista.
    */
   hint?: { string: number; midi: number }[];
+  /** Las notas con `hint` van EXACTAMENTE en esa cuerda (una TAB leída de un vídeo: no se reinterpreta). */
+  exact?: boolean;
 }
 
 export interface TabPosition {
@@ -95,7 +97,12 @@ function placesFor(midi: number, tuning: Tuning, capo: number, maxFret: number):
 /** Digitaciones de un acorde: una cuerda por nota y que quepa en la mano. */
 function candidatesFor(event: TabEvent, tuning: Tuning, capo: number, maxFret: number, maxSpan: number): Candidate[] {
   const notes = [...new Set(event.midis)].sort((a, b) => a - b);
-  const places = notes.map((m) => placesFor(m, tuning, capo, maxFret));
+  const places = notes.map((m) => {
+    const all = placesFor(m, tuning, capo, maxFret);
+    if (!event.exact) return all;
+    const fixed = all.filter((p) => (event.hint ?? []).some((h) => h.midi === m && h.string === p.string));
+    return fixed.length ? fixed : all;
+  });
   const hint = new Set((event.hint ?? []).map((h) => `${h.string}:${h.midi}`));
   const out: Candidate[] = [];
   const chosen: TabPosition[] = [];
