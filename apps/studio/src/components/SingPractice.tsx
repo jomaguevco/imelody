@@ -7,6 +7,9 @@ const DYLI_PX = 104;
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type LineNote,
+  type ListenMode,
+  type VoiceFilter,
+  filterReading,
   type LyricLine,
   type SingLevel,
   type SingResult,
@@ -31,6 +34,7 @@ import { type VoiceReading, useVoiceInput } from '../useVoiceInput';
 import { useFriendVoice } from '../useFriendVoice';
 import { type PhonePlayer, phoneBridge, phoneMics } from '../phoneMics';
 import { QrCode } from './QrCode';
+import { VoiceCoach } from './VoiceCoach';
 import { useInputMeters } from '../useInputMeters';
 import { KaraokeBoard, pcSingerName, recordScore, songRank } from './KaraokeBoard';
 import { SmoothFill } from './SmoothBar';
@@ -40,6 +44,9 @@ const PAST = 2.2;
 const FUTURE = 4.8;
 /** Lo que tarda el micrófono en llegar (la referencia se mira un poco atrás). */
 const LATENCY = 0.12;
+/** Tu filtro de voz (tutorial) y por dónde oyes la canción ahora. */
+const VOICE_FILTER_KEY = 'imelody.sing.voiceFilter';
+const LISTEN_KEY = 'imelody.sing.listen';
 
 const RATING_COLOR: Record<string, string> = { perfecto: '#ffffff', genial: '#a7e5d3', bien: '#bfe3ff', casi: '#e3dcef', fallo: '#ff8a9a' };
 const HIT = '#5eead4';
@@ -175,7 +182,9 @@ const newBall = (fit: { deadzone: number; offsetTau: number } = { deadzone: 1, o
     // Con la prueba de voz: si tu altura tiembla más, más margen sobre la barra y más suavizado (voiceSettings).
     deadzone: fit.deadzone,
     squash: 0.2,
-    medianMs: 60,
+    // 40 ms (antes 60): tu sesión de 202 s repetida, la bola a 0,97 st de tu voz (antes 1,08) y aciertos que se ven
+    // estando desafinado 34 → 30 %, igual de suave; banco de 4 canciones igual.
+    medianMs: 40,
     /* LA BOLA ES TU VOZ (followVoice): sube si cantas más agudo y baja si cantas más grave; cerca de la nota se posa
        en la barra con un imán suave (snap). Antes (modo juego) apenas se movía: en la sesión real del usuario seguía
        el 33 % de sus desvíos. Repetida esa sesión con el núcleo: sigue el 78 %, curvatura de la estela p99 60 → 40 y
@@ -183,8 +192,14 @@ const newBall = (fit: { deadzone: number; offsetTau: number } = { deadzone: 1, o
     followVoice: true,
     snap: fit.deadzone * 0.5,
     minCutoff: 0.2,
-    stiffness: 16,
-    vmax: 90,
+    /* 26 (antes 16): «errores de sensibilidad, la bola» (14-nov-2026). Repetidas sus 3 últimas sesiones con el núcleo
+       (scratchpad replay.mjs): la bola iba 280-360 ms detrás de su voz y seguía solo el 12-44 % de sus cambios de
+       altura; con 26, 200-240 ms y 38-54 %, y a 1,0-1,2 st de su voz (antes 1,4-1,6). Sigue siendo una onda (dos
+       muelles críticos, sin rebotes), algo más viva. */
+    stiffness: 26,
+    // Tope 45 st/s (antes 90): con el muelle más ágil, los cambios grandes daban tirones; banco (4 canciones, voz de
+    // aficionado): saltos bruscos 9 → 0 y aceleración p99 −18 %, con solo ~10 ms más de retraso.
+    vmax: 45,
     // La bola sigue la MELODÍA SUAVIZADA (melodyGuide: campana de 0,14 s, 0,36 s por delante), no nota a nota: las
     // notas rápidas y pegadas ya no la obligan a saltar arriba y abajo (esquinas). Simulador con voz de aficionado:
     // picos de la estela 33-84 → 19-62, curvatura p99 53-80 → 47-76; a cambio llega algo menos exacta a las notas
@@ -410,7 +425,40 @@ export function SingPractice({
     const ms = line.map((n) => n[2]).sort((a, b) => a - b);
     return ms.length ? ms[ms.length >> 1]! : null;
   }, [line]);
+  /* Tu filtro de voz (tutorial de voz, voiceCoach.ts): tu registro, los errores del detector contigo, tu octava
+     frente a la canción y cuánto se cuela por altavoces o auriculares. */
+  const [voiceFilter, setVoiceFilter] = useState<VoiceFilter | null>(() => {
+    try {
+      const f = JSON.parse(localStorage.getItem(VOICE_FILTER_KEY) ?? 'null') as VoiceFilter | null;
+      return f?.version === 1 ? f : null;
+    } catch {
+      return null;
+    }
+  });
+  const voiceFilterRef = useRef(voiceFilter);
+  voiceFilterRef.current = voiceFilter;
+  const [listenMode, setListenModeState] = useState<ListenMode>(() => {
+    try {
+      return localStorage.getItem(LISTEN_KEY) === 'headphones' ? 'headphones' : 'speakers';
+    } catch {
+      return 'speakers';
+    }
+  });
+  const listenModeRef = useRef(listenMode);
+  listenModeRef.current = listenMode;
+  const setListenMode = (m: ListenMode) => {
+    setListenModeState(m);
+    try {
+      localStorage.setItem(LISTEN_KEY, m);
+    } catch {
+      /* nada */
+    }
+  };
+  /** Última altura tuya aceptada por el filtro (en tu registro) y cuándo: para seguir la continuidad. */
+  const meRawPrev = useRef<{ m: number; at: number } | null>(null);
   const startOct = (() => {
+    // Con el tutorial hecho: la octava medida cantando con la canción.
+    if (voiceFilter?.songOctave != null) return -voiceFilter.songOctave;
     try {
       const p = JSON.parse(localStorage.getItem('imelody.sing.voiceProfile') ?? 'null') as { holdMidi?: number | null } | null;
       return p?.holdMidi != null && songMid !== null ? Math.round((songMid - p.holdMidi) / 12) : 0;
@@ -434,6 +482,14 @@ export function SingPractice({
     }
     const t = clock.current.pos - latency;
     let midi = gated.midi;
+    // Tu filtro de voz: la lectura llevada a tu registro (o descartada si no cabe: no eres tú).
+    const vf = voiceFilterRef.current;
+    if (f === meFollow.current && vf && midi !== null) {
+      const nowMs = performance.now();
+      const prev = meRawPrev.current && nowMs - meRawPrev.current.at < 600 ? meRawPrev.current.m : null;
+      midi = filterReading(midi, vf, prev);
+      if (midi !== null) meRawPrev.current = { m: midi, at: nowMs };
+    }
     if (midi !== null) {
       // Tu octava respecto a la canción, aprendida y aplicada IGUAL a todas las lecturas (ver OctaveShift): la voz no
       // salta de octava a mitad de una nota (los «teletransportes» de la bola).
@@ -535,6 +591,7 @@ export function SingPractice({
   /** La página del micrófono (la primera dirección es la de la wifi de casa), con el código ya puesto. */
   const phoneUrl = phoneRoom?.webPort && phoneRoom.ips[0] ? `https://${phoneRoom.ips[0]}:${phoneRoom.webPort}/?c=${phoneRoom.code}` : null;
   const voice = useVoiceInput((r) => feedVoice(meFollow.current, meGap.current, r, meLat), {
+    getBleed: () => voiceFilterRef.current?.bleed[listenModeRef.current] ?? null,
     getReference: () => getSongStream?.() ?? null,
     getStream: () => (phoneOf(1) ? phoneMics.stream(1) : null),
   });
@@ -555,7 +612,8 @@ export function SingPractice({
       setTesting(null);
     }
   };
-  const meters = useInputMeters(!active && !phone1On && testing === null, voice.deviceLabel);
+  const [coaching, setCoaching] = useState(false);
+  const meters = useInputMeters(!active && !phone1On && testing === null && !coaching, voice.deviceLabel);
 
   const restart = () => {
     meOct.current = new OctaveShift(startOctRef.current);
@@ -637,6 +695,7 @@ export function SingPractice({
     let gradW = 0;
     /** Pantallas muy rápidas (>165 Hz): se dibuja un refresco sí y otro no (~115 fps estables). */
     let skip = false;
+    let halve = false;
     let frameAvg = 16;
     let lastLyrics = 0;
     let lastRaf = performance.now();
@@ -670,30 +729,46 @@ export function SingPractice({
     const ROPE_N = 48;
     /** Retraso de cada trozo respecto al de delante (s): el movimiento llega a la cola en ~0,5 s y la cuerda queda
         recta ~1,25 s después de sostener la nota. Con una voz que sube y baja salen 1-2 ondas largas y redondas. */
-    const ROPE_TAU = 0.01;
-    const ropes = new Map<string, { y: Float64Array; v: Float64Array; head: number }>();
-    /* Cada trozo sigue al de delante (hacia la bola) con un muelle crítico: la forma de la punta viaja hacia la cola
-       redondeándose, sin rebotes ni pasarse (probado: una cuerda libre con la ecuación de onda resonaba 13-19 vaivenes
-       antes de calmarse; así, 0). */
-    const stepRope = (key: string, head: number, dt: number) => {
+    /* 14-nov: la cadena de muelles (cada trozo siguiendo al de delante) DIFUMINABA: una onda corta se apagaba a mitad
+       de camino («la onda no termina en la cola») y en un cambio grande toda la cuerda iba a la vez a la nueva altura
+       («se teletransporta»). Ahora es un látigo de verdad: cada trozo repite lo que hizo la bola hace un instante
+       (más cerca de la cola, más tiempo), así cada onda viaja ENTERA de la bola a la cola sin perderse ni saltar.
+       La onda tarda ROPE_TRAVEL en llegar a la cola (más rápido que el desplazamiento de las barras, así se ve como
+       un látigo y no como un rastro quieto); al sostener una nota la cuerda queda recta ese tiempo después. */
+    const ROPE_TRAVEL = 0.9;
+    /** Suavizado de la altura que entra al látigo (s): redondea las ondas sin retrasar la bola. */
+    const ROPE_SMOOTH = 0.05;
+    const ropes = new Map<string, { y: Float64Array; hist: { t: number; y: number }[]; s: number }>();
+    /* 14-nov: `now` es la hora del fotograma (la de requestAnimationFrame, la misma que `dt`), no performance.now():
+       esa cambia según lo que tarde el resto del dibujo, y como la onda corre ~1700 px/s, 2 ms de diferencia entre
+       fotogramas la movían 3-4 px adelante y atrás: un temblor que se veía como «la onda no termina / se traba». */
+    const stepRope = (key: string, head: number, dt: number, now: number) => {
       let r = ropes.get(key);
       if (!r) {
-        r = { y: new Float64Array(ROPE_N).fill(head), v: new Float64Array(ROPE_N), head };
+        r = { y: new Float64Array(ROPE_N).fill(head), hist: [{ t: now - ROPE_TRAVEL - 0.1, y: head }], s: head };
         ropes.set(key, r);
       }
+      r.s += (head - r.s) * (1 - Math.exp(-Math.max(0, dt) / ROPE_SMOOTH));
+      r.hist.push({ t: now, y: r.s });
+      while (r.hist.length > 2 && r.hist[1]!.t < now - ROPE_TRAVEL - 0.1) r.hist.shift();
+      // Altura de la bola (suavizada) en el instante `when`, interpolada en el historial.
+      const H = r.hist;
+      let j = H.length - 1;
+      const at = (when: number) => {
+        while (j > 0 && H[j - 1]!.t > when) j--;
+        while (j < H.length - 1 && H[j]!.t < when) j++;
+        const b = H[j]!;
+        const a = H[Math.max(0, j - 1)]!;
+        if (when <= a.t) return a.y;
+        if (when >= b.t || b.t === a.t) return b.y;
+        return a.y + ((b.y - a.y) * (when - a.t)) / (b.t - a.t);
+      };
       const n = ROPE_N;
-      const sub = Math.max(1, Math.ceil(dt / 0.002));
-      const h = dt / sub;
-      const w = 1 / ROPE_TAU;
-      for (let k = 1; k <= sub; k++) {
-        // La punta va a la bola poco a poco dentro del fotograma (sin escalones).
-        r.y[n - 1] = r.head + (head - r.head) * (k / sub);
-        r.v[n - 1] = 0;
-        for (let i = n - 2; i >= 0; i--) {
-          r.v[i] = r.v[i]! + (w * w * (r.y[i + 1]! - r.y[i]!) - 2 * w * r.v[i]!) * h;
-          r.y[i] = r.y[i]! + r.v[i]! * h;
-        }
-      }      r.head = head;
+      for (let i = n - 1; i >= 0; i--) {
+        const u = (n - 1 - i) / (n - 1); // 0 en la bola, 1 en la cola
+        // Pegado a la bola se funde con su altura exacta (sin escalón entre la bola y el suavizado).
+        r.y[i] = at(now - u * ROPE_TRAVEL) + (head - r.s) * Math.max(0, 1 - u / 0.1);
+      }
       return r;
     };
     let fever = 0;
@@ -804,10 +879,13 @@ export function SingPractice({
       const gap = nowMs - lastRaf;
       lastRaf = nowMs;
       if (gap > 0 && gap < 100) frameAvg = frameAvg * 0.95 + gap * 0.05;
-      if (frameAvg < 6) {
+      // Con margen (entra por debajo de 5,5 ms y sale por encima de 6,5): a ~165 Hz la media rondaba los 6 ms y se
+      // alternaba entre dibujar todos los refrescos y uno sí y otro no, a tirones.
+      if (halve ? frameAvg > 6.5 : frameAvg < 5.5) halve = !halve;
+      if (halve) {
         skip = !skip;
         if (skip) return;
-      }
+      } else skip = false;
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrame) / 1000));
       lastFrame = nowMs;
       const canvas = canvasRef.current;
@@ -863,7 +941,7 @@ export function SingPractice({
         const snote = sni >= 0 ? line[sni]! : null;
         // Antes de mover la bola: ¿estaba sobre la barra? (así se rellena la nota acertada, como se ve).
         // (Saliendo ya hacia la siguiente, a propósito, también cuenta.)
-        const onBar = !!snote && v.y !== null && (Math.abs(v.y - snote[2]) < 1 || v.antic > 0.02);
+        const onBar = !!snote && v.onBar(snote[2]);
         // Notas de adorno muy cortas (< 0,2 s): la bola no baja/sube a por ellas (hacía una «V»); se desliza hacia la
         // siguiente nota larga. Se siguen puntuando igual.
         const longNote = snote && snote[1] - snote[0] >= 0.2 ? snote : null;
@@ -1270,7 +1348,7 @@ export function SingPractice({
       const isVoiced = S.voiced;
       const pts = S.trail;
       // La cuerda: de la cola (borde izquierdo) a la bola, con la altura de cada nodo según su física.
-      const rope = active && v.y !== null ? stepRope(S.key, v.y, dt) : null;
+      const rope = active && v.y !== null ? stepRope(S.key, v.y, dt, nowMs / 1000) : null;
       if (!active) ropes.delete(S.key);
       if (rope) {
         ctx.lineCap = 'round';
@@ -1289,8 +1367,10 @@ export function SingPractice({
           let g = gradCache.get(key);
           if (!g) {
             g = ctx.createLinearGradient(tail, 0, nowX, 0);
+            // La onda se ve hasta el final y solo se difumina en el último trozo junto al borde (antes se apagaba
+            // desde la mitad y las ondas parecían morir antes de llegar a la cola: «la ondulación no termina»).
             g.addColorStop(0, `${color}00`);
-            g.addColorStop(0.55, color + Math.round(alpha * 0.55 * 255).toString(16).padStart(2, '0'));
+            g.addColorStop(0.12, color + Math.round(alpha * 0.7 * 255).toString(16).padStart(2, '0'));
             g.addColorStop(1, color + Math.round(alpha * 255).toString(16).padStart(2, '0'));
             gradCache.set(key, g);
           }
@@ -1835,6 +1915,56 @@ export function SingPractice({
                   ? 'Encendida: a veces se traga tu voz o deja pasar la canción. Mejor apagada (el karaoke ya separa tu voz de la canción).'
                   : 'Apagada (recomendado): el karaoke separa tu voz de la canción. Con auriculares, todavía mejor.'}
               </span>
+              {/* Tutorial de voz (voiceCoach.ts): escalas guiadas + un trozo de la canción → tu filtro de voz. */}
+              <div className="sing-field voice-test">
+                <span className="sing-label">Tutorial de voz · 2 min</span>
+                <div className="seg sing-seg" role="group" aria-label="Oigo la canción por">
+                  <button type="button" className={listenMode === 'speakers' ? 'active' : ''} onClick={() => setListenMode('speakers')} disabled={active}>Altavoces</button>
+                  <button type="button" className={listenMode === 'headphones' ? 'active' : ''} onClick={() => setListenMode('headphones')} disabled={active}>Auriculares</button>
+                </div>
+                {voiceFilter ? (
+                  <span className="sing-hint">
+                    Tu filtro de voz: registro <b>{midiName(voiceFilter.low)}–{midiName(voiceFilter.high)}</b>
+                    {voiceFilter.bleed[listenMode] ? ` · ajustado para ${listenMode === 'speakers' ? 'altavoces' : 'auriculares'}` : ` · falta hacerlo con ${listenMode === 'speakers' ? 'altavoces' : 'auriculares'} (la parte con la canción)`}.
+                  </span>
+                ) : (
+                  <span className="sing-hint">Escalas guiadas hasta tu nota más aguda y más grave, y un trozo de esta canción: la bola aprende a seguir solo tu voz.</span>
+                )}
+                {!coaching && (
+                  <div className="row" style={{ gap: 8 }}>
+                    <button type="button" className="btn small" onClick={() => setCoaching(true)} disabled={active || testing !== null}>
+                      {voiceFilter ? 'Repetir el tutorial' : 'Hacer el tutorial de voz'}
+                    </button>
+                    {voiceFilter && (
+                      <button type="button" className="btn ghost small" onClick={() => { setVoiceFilter(null); try { localStorage.removeItem(VOICE_FILTER_KEY); } catch { /* nada */ } }} disabled={active}>
+                        Quitar el filtro
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+              {coaching && (
+                <VoiceCoach
+                  listen={voice.coachListen}
+                  mode={listenMode}
+                  onMode={setListenMode}
+                  line={line}
+                  latency={LATENCY}
+                  song={onSeek ? { seek: onSeek, play: onPlay, pause: onPause, position: getPosition } : null}
+                  onSaved={(vf, prof) => {
+                    // Lo colado de la otra forma de escuchar (si ya se midió) se conserva.
+                    const merged = { ...vf, bleed: { ...(voiceFilterRef.current?.bleed ?? {}), ...vf.bleed } };
+                    setVoiceFilter(merged);
+                    try {
+                      localStorage.setItem(VOICE_FILTER_KEY, JSON.stringify(merged));
+                    } catch {
+                      /* nada */
+                    }
+                    voice.saveProfile(prof);
+                  }}
+                  onClose={() => setCoaching(false)}
+                />
+              )}
               {/* Prueba de voz: el karaoke aprende cómo te oye el micro y cómo cantas (ver voiceProfile.ts). */}
               <div className="sing-field voice-test">
                 <span className="sing-label">Prueba de voz · 10 s</span>

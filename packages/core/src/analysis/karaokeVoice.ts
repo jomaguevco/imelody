@@ -76,7 +76,14 @@ export class VoiceFollower {
  * que toca; si no, la más cercana a las notas de referencia (`octaveRefs`).
  */
 export function foldReading(midi: number, prevStable: number | null, refs: number[], safe = FOLD_SAFE): number {
-  if (!refs.length) return midi;
+  if (!refs.length) return prevStable === null ? midi : foldToVoice(midi, prevStable);
+  // Con barra también manda primero tu voz: las dos octavas de una lectura pueden caer a ≤ 9 st de la nota (tu voz
+  // una octava por debajo) y la bola saltaba 56 ↔ 68 ↔ 56 sobre la misma barra (sesión real 14-nov, 72-75 s).
+  // Si la lectura cae justo en la barra (≤ 2 st) se cree: acertaste (si no, se quedaba en la octava equivocada).
+  if (prevStable !== null && !refs.some((r) => Math.abs(midi - r) <= 2)) {
+    const v = foldToVoice(midi, prevStable);
+    if (v !== midi) return v;
+  }
   // Cerca (≤ 7 semitonos) de alguna nota de referencia: es la voz de verdad (p. ej. entrando desde abajo
   // con un deslizamiento), no un error de octava. Antes se doblaba igual y la bola subía una octava para
   // volver a bajar: una «joroba» al empezar cada frase (medido con la voz original).
@@ -97,6 +104,28 @@ export function foldReading(midi: number, prevStable: number | null, refs: numbe
   const keep = prevStable === null ? null : midi + Math.round((prevStable - midi) / 12) * 12;
   return keep !== null && Math.abs(keep - refs[0]!) <= 5 ? keep : foldToRefs(midi, refs);
 }
+/**
+ * Sin notas cerca (cantas donde la canción no tiene barra) no hay referencia de octava: antes la lectura pasaba
+ * tal cual y los errores del detector (una octava, o el periodo triple: una octava y una quinta) movían la bola
+ * 12-19 semitonos arriba y abajo. Sesión real 14-nov: 53 saltos así por minuto, casi todos sin barra. Aquí la
+ * referencia es lo que venías cantando: si la lectura está lejos (≥ 9 st) y uno de esos errores la deja encima de
+ * tu voz (≤ 1,5 st), se corrige. Un salto de verdad de tu voz a otra altura no coincide con ellos y pasa.
+ */
+export function foldToVoice(midi: number, prevStable: number): number {
+  if (Math.abs(midi - prevStable) < 9) return midi;
+  let best = midi;
+  let bestDist = Infinity;
+  for (const base of [midi, midi - 19.02, midi + 19.02]) {
+    const c = base + Math.round((prevStable - base) / 12) * 12;
+    const d = Math.abs(c - prevStable);
+    if (d < bestDist) {
+      bestDist = d;
+      best = c;
+    }
+  }
+  return bestDist <= 1.5 ? best : midi;
+}
+
 export interface BallUpdate {
   nowMs: number;
   /** Segundos desde el fotograma anterior. */
@@ -235,6 +264,20 @@ export class KaraokeBall {
   /** Desvío visible respecto a la barra (semitonos), ya filtrado (ver offsetTau). */
   private off = 0;
 
+  /**
+   * ¿La bola cuenta como «sobre la barra» de `note` (para el acierto que se VE: dorado y relleno)? Encima (< 1 st), saliendo
+   * ya hacia la siguiente, o — si tu voz YA acierta (`voiceHit`) — de camino hacia ella (a < 4 st y acercándose). Antes
+   * solo encima: la bola tarda ~0,2 s en llegar y en cada nota nueva el acierto se encendía tarde (sesión real 14-nov:
+   * 533 instantes cantando la nota sin que se viera, el 72 % en su primer cuarto de segundo). Una bola parada lejos de
+   * la barra sigue sin contar.
+   */
+  onBar(note: number, voiceHit = this.scoreHit): boolean {
+    if (this.y === null) return false;
+    const d = note - this.y;
+    if (Math.abs(d) < 1 || this.antic > 0.02) return true;
+    return voiceHit && Math.abs(d) < 4 && d * this.v > 0.5;
+  }
+
   reset(): void {
     this.motion = this.newMotion();
     this.filter = this.newFilter();
@@ -260,6 +303,8 @@ export class KaraokeBall {
     const { dt, follow } = u;
     const isVoiced = u.nowMs - follow.last.at < VOICE_HOLD_MS && follow.last.midi !== null;
     this.voiced = isVoiced;
+    /** Lo que se PUNTÚA: tu voz con la mediana anti-picos, sin el suavizado del dibujo (ver más abajo). */
+    let scorePitch: number | null = null;
     if (isVoiced) {
       let raw = follow.last.midi!;
       const mMs = this.opts.medianMs ?? 0;
@@ -273,6 +318,7 @@ export class KaraokeBall {
       // «One Euro» dentro de una nota (sin temblor; el vibrato como una onda); al cambiar de nota se salta directo.
       if (this.filter.value !== null && Math.abs(raw - this.filter.value) > 1) this.filter.reset();
       this.pitch = this.filter.filter(raw, dt);
+      scorePitch = raw;
     } else if (u.nowMs - follow.last.at > 1500) {
       this.filter.reset();
     }
@@ -284,7 +330,10 @@ export class KaraokeBall {
       this.hitFor = 0;
     }
     if (u.scoring) {
-      const hit = u.score(isVoiced ? this.pitch : null);
+      /* Se puntúa tu voz directa, no la suavizada para dibujar: el suavizado llegaba tarde a cada nota nueva y en la
+         sesión real del 14-nov (202 s) se perdieron 533 instantes en que cantabas la nota, el 72 % en su primer cuarto
+         de segundo. La mediana (medianMs) y el seguidor (saltos confirmados) ya quitan los picos sueltos. */
+      const hit = u.score(scorePitch);
       this.scoreHit = hit;
       if (hit) {
         this.hitFor += dt;
@@ -297,7 +346,7 @@ export class KaraokeBall {
       else if (this.lock && this.missFor > 0.16) this.lock = false;
       // Acierto visible solo con la bola sobre la barra.
       // (Saliendo ya hacia la nota siguiente también cuenta: se aparta de la barra a propósito.)
-      const onBar = u.noteMidi !== null && this.y !== null && (Math.abs(this.y - u.noteMidi) < 1 || this.antic > 0.02);
+      const onBar = u.noteMidi !== null && this.onBar(u.noteMidi, hit);
       this.hit = this.lock && onBar;
     } else {
       this.scoreHit = false;

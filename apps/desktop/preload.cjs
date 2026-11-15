@@ -109,7 +109,7 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
     addRecording: (bytes, title) => ipcRenderer.invoke('media:add-recording', bytes, title),
     read: (id, stem) => ipcRenderer.invoke('media:read', id, stem),
     videoUrl: (id) => ipcRenderer.invoke('media:video-url', id),
-    stemNotes: (id, stem) => ipcRenderer.invoke('media:stem-notes', id, stem),
+    stemNotes: (id, stem, background) => ipcRenderer.invoke('media:stem-notes', id, stem, !!background),
     hqStatus: (id) => ipcRenderer.invoke('media:hq-status', id),
     hqNotes: (id) => ipcRenderer.invoke('media:hq-notes', id),
     hqReset: (id) => ipcRenderer.invoke('media:hq-reset', id),
@@ -119,7 +119,7 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
       return () => ipcRenderer.removeListener('media:hq-changed', listener);
     },
     beats: (id) => ipcRenderer.invoke('media:beats', id),
-    instruments: (id) => ipcRenderer.invoke('media:instruments', id),
+    instruments: (id, background) => ipcRenderer.invoke('media:instruments', id, !!background),
     videoTab: (id) => ipcRenderer.invoke('media:video-tab', id),
     analysis: (id) => ipcRenderer.invoke('media:analysis', id),
     saveAnalysis: (id, data) => ipcRenderer.invoke('media:save-analysis', id, data),
@@ -135,6 +135,13 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
     },
     exportDaw: (id, midi, name, pad, bpm) => ipcRenderer.invoke('media:export-daw', id, midi, name, pad, bpm),
     retry: (id) => ipcRenderer.invoke('media:retry', id),
+    pauseState: () => ipcRenderer.invoke('media:pause-state'),
+    setPaused: (paused) => ipcRenderer.invoke('media:set-paused', paused),
+    onPaused: (fn) => {
+      const listener = (_e, st) => fn(st);
+      ipcRenderer.on('media:paused', listener);
+      return () => ipcRenderer.removeListener('media:paused', listener);
+    },
     remove: (id) => ipcRenderer.invoke('media:delete', id),
     reveal: (id) => ipcRenderer.invoke('media:reveal', id),
     onChanged: (fn) => {

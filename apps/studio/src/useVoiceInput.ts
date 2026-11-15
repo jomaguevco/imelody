@@ -5,7 +5,7 @@
  * Solo mide la altura de la voz (YIN, ~40 ms): responde enseguida.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MicBleedCanceller, SongBleedGate, VOICE_TEST, type VoiceProfile, type VoiceTestFrame, analyzeVoiceTest, estimatePitch, voiceSettings } from '@imelody/core';
+import { type BleedProfile, MicBleedCanceller, SongBleedGate, VOICE_TEST, type VoiceProfile, type VoiceTestFrame, analyzeVoiceTest, estimatePitch, voiceSettings } from '@imelody/core';
 import { type InputChannel, LiveInput, LiveInputError, isVirtualInput, listAudioInputs, pickWorkingAudioInput } from '@imelody/audio';
 import { useDeviceChanges } from './useDeviceChanges';
 
@@ -59,7 +59,15 @@ export type VoiceReading = {
   blocked?: boolean;
 };
 
-export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { getReference?: () => MediaStream | null; getStream?: () => MediaStream | null } = {}) {
+/** Una lectura cruda para el tutorial de voz (sin filtros: lo que oye el micro tal cual). */
+export type CoachFrame = { t: number; midi: number | null; db: number; refDb: number | null };
+
+export function useVoiceInput(
+  onReading: (r: VoiceReading) => void,
+  options: { getReference?: () => MediaStream | null; getStream?: () => MediaStream | null; getBleed?: () => BleedProfile | null } = {},
+) {
+  const bleedGetter = useRef(options.getBleed);
+  bleedGetter.current = options.getBleed;
   const streamGetter = useRef(options.getStream);
   streamGetter.current = options.getStream;
   const refGetter = useRef(options.getReference);
@@ -166,6 +174,20 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
          «canción colada», aunque el espectro se parezca (cantas lo mismo que la voz original): antes el filtro de
          espectro tiraba ahí el 45 % de las lecturas de tu voz. */
       const coupling: number[] = [];
+      /* Lo aprendido en el tutorial de voz para esta forma de oír la canción (altavoces o auriculares): el filtro de
+         nivel funciona desde el primer segundo (antes esperaba ~30 lecturas) y, si tu voz se oye muy por encima de lo
+         que se cuela, el margen es más exigente con lo que llega flojo como la canción. */
+      /* Solo se aprovecha si es creíble: lo colado claramente por debajo de tu voz (6 dB). Sesión real del 14-nov
+         (auriculares): el tutorial guardó −13 dB con tu voz a −15 (imposible: en tus silencios la canción llegaba a
+         −40) y se bloquearon 359 lecturas de tu voz, las más suaves, y se encendía la resta de la canción. */
+      const learnedRaw = bleedGetter.current?.() ?? null;
+      const learned = learnedRaw && learnedRaw.voiceOverDb - learnedRaw.couplingDb >= 6 ? learnedRaw : null;
+      if (learned) for (let i = 0; i < 40; i++) coupling.push(learned.couplingDb);
+      /** Cuándo se oyó por última vez una altura (tu voz): lo que suena poco después aún eres tú (consonantes, final de
+          nota, respiración) y no sirve para medir cuánto se cuela la canción. */
+      let lastPitchAt = -1e9;
+      const quietNow = () => performance.now() - lastPitchAt > 500;
+      const blockMargin = learned ? Math.max(-4, Math.min(4, 0.35 * (learned.voiceOverDb - learned.couplingDb) - 4)) : -4;
       /** Búfer reutilizado para la voz a media frecuencia (sin crear uno nuevo 50 veces por segundo). */
       let halfBuf = new Float32Array(1024);
       let leakCheck = 0;
@@ -215,9 +237,13 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
           /* Se canta si se oye por encima del fondo (8 dB) y de −48 dBFS. Antes 12 dB: con el micro del portátil
              (fondo a −27 dB) se perdía el 20 % de las notas; la claridad de YIN ya descarta el ruido. */
           // Con la prueba de voz hecha: tu umbral (entre tu ruido y tu voz), sin bajar del ruido que haya ahora.
+          /* El umbral de la prueba de voz solo puede BAJAR el de siempre (una voz suave que se oiría), nunca subirlo: se
+             midió con otro micro/volumen y en la sesión real del 14-nov (auriculares, voz a −32…−24 dB) dejaba fuera
+             las notas suaves por debajo de −29 dB. El ruido sin altura ya lo descarta la claridad del detector. */
           const gate = gateRef.current;
-          if (gate !== null ? level < Math.max(gate, floorDb + 4) : level < -48 || level < floorDb + 8) {
-            if (refDb !== undefined && refDb > -40) {
+          const usual = Math.max(-48, floorDb + 8);
+          if (level < (gate !== null ? Math.max(floorDb + 4, Math.min(gate, usual)) : usual)) {
+            if (refDb !== undefined && refDb > -40 && quietNow()) {
               coupling.push(level - refDb);
               if (coupling.length > 500) coupling.shift();
             }
@@ -235,10 +261,14 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
           const half = halfBuf;
           for (let k = 0; k < half.length; k++) half[k] = 0.5 * (src[2 * k]! + src[2 * k + 1]!);
           const p = estimatePitch(half, frame.sampleRate / 2);
-          // Una voz afinada es muy periódica; el ruido, la respiración o las consonantes, no.
-          const midi = p && p.clarity >= 0.75 && p.frequency > 75 && p.frequency < 1050 ? 69 + 12 * Math.log2(p.frequency / 440) : null;
+          // Una voz afinada es muy periódica; el ruido, la respiración o las consonantes, no. Con el sonido muy por encima
+          // del ruido de la sala (12 dB) se acepta algo menos periódica (0,65): una voz suave o con aire (sesión real
+          // del 14-nov: a −32…−24 dB, muchas lecturas sin altura). En el banco de 4 voces no añade errores.
+          const minClarity = level > floorDb + 12 ? 0.65 : 0.75;
+          const midi = p && p.clarity >= minClarity && p.frequency > 75 && p.frequency < 1050 ? 69 + 12 * Math.log2(p.frequency / 440) : null;
           // Solo se aprende de lo que no tiene altura de voz (la música colada, ruido): así tu canto no lo falsea.
-          if (midi === null && refDb !== undefined && refDb > -40) {
+          if (midi !== null) lastPitchAt = performance.now();
+          if (midi === null && refDb !== undefined && refDb > -40 && quietNow()) {
             coupling.push(level - refDb);
             if (coupling.length > 500) coupling.shift();
           }
@@ -254,7 +284,7 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
           // Solo lo que queda claramente POR DEBAJO de lo que se cuela (4 dB): una voz que llega tan fuerte como la canción
           // colada (micro lejos, altavoces del portátil) la juzga el filtro de espectro, no se tira por nivel. Con +2 dB
           // se bloqueaban tantas lecturas de la voz como las que pasaban (sesión real del usuario: 99 frente a 127).
-          if (midi !== null && cpl !== null && diff !== null && diff < cpl - 4) {
+          if (midi !== null && cpl !== null && diff !== null && diff < cpl + blockMargin) {
             handler.current({ midi: null, level, refDb, blocked: true });
             return;
           }
@@ -382,6 +412,74 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
     },
     [deviceLabel, channel, echo],
   );
+  /**
+   * Escucha para el tutorial de voz: el micro igual que al cantar (misma interfaz, entrada y procesado), pero sin
+   * filtros, con el nivel de la canción si suena. Devuelve cómo pararla.
+   */
+  const coachListen = useCallback(
+    async (onFrame: (f: CoachFrame) => void): Promise<(() => void) | null> => {
+      if (inputRef.current) return null;
+      setError(null);
+      const test = new LiveInput();
+      let half = new Float32Array(1024);
+      let rctx: AudioContext | null = null;
+      try {
+        const resolved = await pickWorkingAudioInput(deviceLabel);
+        const refStream = refGetter.current?.() ?? null;
+        let analyser: AnalyserNode | null = null;
+        if (refStream) {
+          rctx = new AudioContext();
+          analyser = rctx.createAnalyser();
+          analyser.fftSize = 2048;
+          rctx.createMediaStreamSource(refStream).connect(analyser);
+          void rctx.resume().catch(() => {});
+        }
+        const refBuf = new Float32Array(2048);
+        const recent: number[] = [];
+        const t0 = performance.now();
+        await test.start({
+          deviceId: resolved.id,
+          channel: resolved.missing ? 'auto' : channel,
+          voice: echo,
+          frameSize: () => 2048,
+          hopMs: 20,
+          onFrame: (frame) => {
+            let refDb: number | null = null;
+            if (analyser) {
+              analyser.getFloatTimeDomainData(refBuf);
+              let pk = 0;
+              for (let i = 0; i < refBuf.length; i++) pk = Math.max(pk, Math.abs(refBuf[i]!));
+              recent.push(20 * Math.log10(pk + 1e-9));
+              if (recent.length > 4) recent.shift();
+              refDb = Math.max(...recent);
+            }
+            const src = frame.samples;
+            if (half.length !== src.length >> 1) half = new Float32Array(src.length >> 1);
+            for (let k = 0; k < half.length; k++) half[k] = 0.5 * (src[2 * k]! + src[2 * k + 1]!);
+            const p = frame.peakDb > -70 ? estimatePitch(half, frame.sampleRate / 2) : null;
+            const midi = p && p.clarity >= 0.75 && p.frequency > 75 && p.frequency < 1050 ? 69 + 12 * Math.log2(p.frequency / 440) : null;
+            onFrame({ t: (performance.now() - t0) / 1000, midi, db: frame.peakDb, refDb });
+          },
+        });
+        return () => {
+          test.stop();
+          void rctx?.close().catch(() => {});
+        };
+      } catch (e) {
+        test.stop();
+        void rctx?.close().catch(() => {});
+        const kind = e instanceof LiveInputError ? e.kind : 'unknown';
+        setError(ERRORS[kind] ?? 'No se pudo abrir el micrófono.');
+        return null;
+      }
+    },
+    [deviceLabel, channel, echo],
+  );
+  /** Guarda un perfil de voz hecho fuera de la prueba rápida (el tutorial). */
+  const saveProfile = (p: VoiceProfile) => {
+    set(PROFILE_KEY, JSON.stringify(p));
+    setProfile(p);
+  };
   const forgetProfile = () => {
     try {
       localStorage.removeItem(PROFILE_KEY);
@@ -394,5 +492,5 @@ export function useVoiceInput(onReading: (r: VoiceReading) => void, options: { g
   useEffect(() => () => inputRef.current?.stop(), []);
   /** Antes de cantar: la interfaz elegida no aparece entre lo conectado. */
   const missingNow = !!deviceLabel && devices.length > 0 && !devices.some((d) => d.label === deviceLabel);
-  return { listening, error, start, stop, devices, deviceLabel, setDevice, channel, setChannel, echo, setEcho, fallback: listening ? fallback : missingNow, isListening, using: listening ? using : null, leaky: listening && leaky, profile, calibrate, forgetProfile };
+  return { listening, error, start, stop, devices, deviceLabel, setDevice, channel, setChannel, echo, setEcho, fallback: listening ? fallback : missingNow, isListening, using: listening ? using : null, leaky: listening && leaky, profile, calibrate, forgetProfile, coachListen, saveProfile };
 }

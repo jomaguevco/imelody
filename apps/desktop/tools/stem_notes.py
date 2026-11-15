@@ -115,7 +115,7 @@ def silent(src):
 # Una pista 35 dB por debajo de la mezcla no tiene ese instrumento: es lo que se cuela del separador.
 SILENT_DB = -35.0
 # Sube cuando cambia cómo se transcribe una pista (igual que NOTES_VERSION en media.cjs).
-VERSION = {"guitar": "kong-2", "bass": "silent-1", "vocals": "silent-1", "other": "silent-1", "piano": "silent-1", "ukulele": "uke-1"}
+VERSION = {"guitar": "kong-3", "bass": "silent-1", "vocals": "silent-1", "other": "silent-1", "piano": "silent-1", "ukulele": "uke-1"}
 
 
 def main() -> None:

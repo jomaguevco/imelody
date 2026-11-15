@@ -808,6 +808,11 @@ button.chip { font: inherit; color: inherit; cursor: pointer; }
 
 /* ---------- Leer partituras ---------- */
 .sheet-library { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 10px; margin-top: 6px; }
+/* Pausar el procesado de canciones (para que el karaoke vaya fluido). */
+.processing-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--panel-2); }
+.processing-bar span { flex: 1 1 260px; }
+.processing-bar.paused { border-color: var(--warn); }
+.processing-bar.paused span { color: var(--warn); }
 .sheet-item { display: flex; align-items: center; gap: 6px; padding-right: 8px; min-height: 68px; border: 1px solid var(--border); border-left: 4px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--panel-2); }
 .sheet-item.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .sheet-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 10px 12px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -2024,6 +2029,18 @@ html.dyli-window .dyli-voice-dots i:nth-child(3) { animation-delay: 0.3s !import
 .voice-test-now b { font-size: 15px; color: #d6f3ea; }
 .voice-test-bar { display: block; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
 .voice-test-bar i { display: block; height: 100%; background: #a7e5d3; transform-origin: left; transition: transform 0.1s linear; }
+/* Tutorial de voz (VoiceCoach.tsx). */
+.voice-coach { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.voice-coach p { margin: 0; line-height: 1.5; }
+.coach-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.coach-head h4 { margin: 0; }
+.coach-say { font-size: 18px; color: #d6f3ea; }
+.coach-meter { position: relative; height: 150px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); overflow: hidden; }
+.coach-target { position: absolute; left: 10%; right: 10%; top: calc(50% - 7px); height: 14px; border-radius: 7px; background: rgba(167, 229, 211, 0.35); border: 1px solid #a7e5d3; }
+.coach-dot { position: absolute; left: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; background: #63c5da; box-shadow: 0 0 14px #63c5da; transition: top 0.08s linear; }
+.coach-hint-up, .coach-hint-down { position: absolute; left: 10px; font-size: 12px; color: var(--muted); }
+.coach-hint-up { top: 6px; }
+.coach-hint-down { bottom: 6px; }
 .sing-mode svg { color: var(--text); margin-bottom: 2px; }
 .sing-mode-title { font-weight: 700; font-size: 14px; color: var(--text); }
 .sing-mode-sub { font-size: 11.5px; line-height: 1.3; }

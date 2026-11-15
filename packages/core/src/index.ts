@@ -65,5 +65,6 @@ export * from './analysis/micBleedCanceller.js';
 export * from './analysis/videoTab.js';
 export * from './analysis/waveMotion.js';
 export * from './analysis/karaokeVoice.js';
+export * from './analysis/voiceCoach.js';
 export * from './analysis/ownVoice.js';
 export * from './analysis/voiceProfile.js';

@@ -116,7 +116,7 @@ interface MediaBridge {
   hqNotes?(id: string): Promise<HqStatus>;
   hqReset?(id: string): Promise<HqStatus>;
   onHqChanged?(fn: (st: HqStatus & { id: string }) => void): () => void;
-  stemNotes?(id: string, stem: 'guitar' | 'bass' | 'piano' | 'vocals' | 'other' | 'violin' | 'ukulele'): Promise<{
+  stemNotes?(id: string, stem: 'guitar' | 'bass' | 'piano' | 'vocals' | 'other' | 'violin' | 'ukulele', background?: boolean): Promise<{
     model: string;
     notes: [number, number, number, number][];
     /** Guitarra: las notas de la solista, si el estéreo permitió separarla. */
@@ -125,14 +125,14 @@ interface MediaBridge {
     layers?: { split?: string };
   } | null>;
   /** Letra de la voz (Whisper). Sin `create` solo devuelve la guardada; con `force` la rehace. */
-  lyrics?(id: string, options?: { create?: boolean; force?: boolean; language?: string }): Promise<import('@imelody/core').LyricsData | null>;
+  lyrics?(id: string, options?: { create?: boolean; force?: boolean; language?: string; background?: boolean }): Promise<import('@imelody/core').LyricsData | null>;
   saveLyrics?(id: string, lyrics: import('@imelody/core').LyricsData): Promise<boolean>;
   /**
    * Letra oficial (LRCLIB): la guardada o, si falta, la busca. `cachedOnly` no busca; `use` elige cuál
    * se muestra; `artist`/`track` buscan otra a mano.
    */
   /** Qué instrumentos suenan en la canción y cuándo (clasificador AudioSet sobre las pistas separadas). */
-  instruments?(id: string): Promise<{ instruments: SongInstrument[] } | null>;
+  instruments?(id: string, background?: boolean): Promise<{ instruments: SongInstrument[] } | null>;
   /** La tablatura que se ve en la imagen del vídeo (leída de los fotogramas), o { found: false }. */
   videoTab?(id: string): Promise<import('@imelody/core').VideoTabFile | null>;
   /** Análisis guardado (acordes, tempo, compases…) con la versión que lo hizo, o null. */
@@ -145,6 +145,10 @@ interface MediaBridge {
   officialLyrics?(id: string, options?: { cachedOnly?: boolean; refresh?: boolean; use?: 'official' | 'transcribed'; artist?: string; track?: string }): Promise<OfficialLyricsRecord | null>;
   onLyricsProgress?(cb: (p: { id?: string; message: string; done?: boolean }) => void): () => void;
   retry(id: string): Promise<boolean>;
+  /** Pausa del procesado de canciones en segundo plano (para que el karaoke vaya fluido). */
+  pauseState?(): Promise<{ paused: boolean; pending: number }>;
+  setPaused?(paused: boolean): Promise<{ paused: boolean; pending: number }>;
+  onPaused?(fn: (st: { paused: boolean; pending: number }) => void): () => void;
   remove(id: string): Promise<boolean>;
   reveal(id: string): Promise<boolean>;
   onChanged(fn: (meta: MediaMeta) => void): () => void;

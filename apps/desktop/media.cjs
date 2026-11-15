@@ -106,6 +106,27 @@ function create(title, source, kind) {
 
 const queue = [];
 let working = false;
+
+/* ---------------- Pausa del procesado (para que el karaoke vaya fluido) ---------------- */
+// El botón «Pausar procesado» congela las herramientas de la canción que va a medias (sigue donde estaba
+// al reanudar) y no deja empezar las que esperan. Lo que pidas al abrir una canción no se pausa.
+// Se recuerda al cerrar la app.
+const BG = { group: 'songs' };
+const pauseFile = () => path.join(app.getPath('userData'), 'media-paused.json');
+let resumeWaiters = [];
+const isPaused = () => T.isGroupPaused('songs');
+const waitResume = () => (isPaused() ? new Promise((r) => resumeWaiters.push(r)) : Promise.resolve());
+const pauseState = () => ({ paused: isPaused(), pending: queue.length + (working ? 1 : 0) });
+async function setPaused(paused) {
+  if (paused) await T.pauseGroup('songs');
+  else {
+    await T.resumeGroup('songs');
+    for (const r of resumeWaiters.splice(0)) r();
+  }
+  T.writeJson(pauseFile(), { paused: !!paused });
+  T.broadcast('media:paused', pauseState());
+  return pauseState();
+}
 function enqueue(id) {
   if (!queue.includes(id)) queue.push(id);
   void pump();
@@ -114,6 +135,8 @@ async function pump() {
   if (working) return;
   working = true;
   while (queue.length) {
+    // En pausa no se empieza la siguiente canción (la que va a medias se congela en tools.cjs).
+    await waitResume();
     const id = queue.shift();
     try {
       await processEntry(id);
@@ -151,6 +174,7 @@ async function processEntry(id) {
       ytdlp(
         ['--no-playlist', '-f', 'bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b', '--merge-output-format', 'mp4', '--ffmpeg-location', path.dirname(ffmpeg), '-o', path.join(dir, 'video.%(ext)s'), meta.source],
         {
+          ...BG,
           timeoutMs: 30 * 60 * 1000,
           onLine: (l) => {
             const m = /\[download\]\s+([\d.]+)%/.exec(l);
@@ -182,14 +206,15 @@ async function processEntry(id) {
   // 2. Audio de la mezcla.
   update({ status: 'working', progress: 'Extrayendo el audio…' });
   const wav = path.join(dir, 'mix.wav');
-  await T.runTool(ffmpeg, ['-y', '-i', input, '-vn', '-ac', '2', '-ar', '44100', wav], { timeoutMs: 20 * 60 * 1000 });
-  await T.runTool(ffmpeg, ['-y', '-i', wav, '-codec:a', 'libmp3lame', '-b:a', '192k', path.join(dir, 'mix.mp3')]);
+  await T.runTool(ffmpeg, ['-y', '-i', input, '-vn', '-ac', '2', '-ar', '44100', wav], { ...BG, timeoutMs: 20 * 60 * 1000 });
+  await T.runTool(ffmpeg, ['-y', '-i', wav, '-codec:a', 'libmp3lame', '-b:a', '192k', path.join(dir, 'mix.mp3')], BG);
 
   // 3. Separar instrumentos (gráfica NVIDIA si está; si no, procesador).
   if (!tools.python) throw new Error('Falta el separador de instrumentos.');
   const sepDir = path.join(dir, 'sep');
   const separate = (device) =>
     T.runTool(T.PYTHON, ['-m', 'demucs', '-n', 'htdemucs_6s', '--device', device, '-o', sepDir, wav], {
+      ...BG,
       timeoutMs: 60 * 60 * 1000,
       onLine: (l) => {
         const m = /(\d+)%\|/.exec(l);
@@ -209,7 +234,7 @@ async function processEntry(id) {
     const src = path.join(stemDir, `${s}.wav`);
     if (!fs.existsSync(src)) continue;
     update({ progress: `Preparando pistas… (${s})` });
-    await T.runTool(ffmpeg, ['-y', '-i', src, '-codec:a', 'libmp3lame', '-b:a', '192k', path.join(dir, `${s}.mp3`)]);
+    await T.runTool(ffmpeg, ['-y', '-i', src, '-codec:a', 'libmp3lame', '-b:a', '192k', path.join(dir, `${s}.mp3`)], BG);
     stems.push(s);
   }
   fs.rmSync(sepDir, { recursive: true, force: true });
@@ -217,23 +242,23 @@ async function processEntry(id) {
   // Todo de una vez: las notas de cada instrumento (la guitarra, separada en solista y acompañamiento).
   for (const s of NOTE_STEMS.filter((x) => stems.includes(x))) {
     update({ progress: `Transcribiendo nota a nota… (${STEM_NAME[s] ?? s})` });
-    await stemNotesJob(id, s).catch(() => null);
+    await stemNotesJob(id, s, true).catch(() => null);
   }
   update({ progress: 'Reconociendo los instrumentos de la canción…' });
-  const inst = await instrumentsJob(id).catch(() => null);
+  const inst = await instrumentsJob(id, true).catch(() => null);
   if (inst?.instruments?.some((i) => i.id === 'violin')) {
     update({ progress: 'Sacando la partitura del violín…' });
-    await stemNotesJob(id, 'violin').catch(() => null);
+    await stemNotesJob(id, 'violin', true).catch(() => null);
   }
   if (inst?.instruments?.some((i) => i.id === 'ukelele')) {
     update({ progress: 'Transcribiendo el ukelele…' });
-    await stemNotesJob(id, 'ukulele').catch(() => null);
+    await stemNotesJob(id, 'ukulele', true).catch(() => null);
   }
   update({ progress: 'Buscando una tablatura en la imagen del vídeo…' });
-  await videoTabJob(id).catch(() => null);
+  await videoTabJob(id, true).catch(() => null);
   update({ status: 'ready', progress: '', stems });
   // La letra, sola (la canción ya se puede abrir mientras se saca).
-  if (stems.includes('vocals')) await lyricsJob(id).catch(() => {});
+  if (stems.includes('vocals')) await lyricsJob(id, { background: true }).catch(() => {});
 }
 
 /* ---------------- Notas de cada pista (Basic Pitch) ---------------- */
@@ -293,9 +318,9 @@ const NOTE_SOURCE = { ukulele: { stem: 'mix', script: 'stem_notes.py' }, violin:
  * Versión del análisis de cada pista: si cambia, las canciones viejas se rehacen solas. «silent-1»: una
  * pista casi vacía ya no se transcribe (Basic Pitch inventaba cientos de notas con el ruido del separador).
  */
-const NOTES_VERSION = { ukulele: 'uke-1', guitar: 'kong-2', bass: 'silent-1', vocals: 'crepe-1', other: 'silent-1', piano: 'bytedance-2' };
+const NOTES_VERSION = { ukulele: 'uke-1', guitar: 'kong-3', bass: 'silent-1', vocals: 'crepe-1', other: 'silent-1', piano: 'bytedance-2', violin: 'kong-violin-1' };
 
-function stemNotesJob(id, stem) {
+function stemNotesJob(id, stem, background = false) {
   if (!NOTE_STEMS.includes(stem)) return Promise.reject(new Error('Pista no válida.'));
   const dir = entryDir(id);
   // La versión en alta calidad (MuScriptor), si la pediste, manda sobre la rápida.
@@ -316,9 +341,9 @@ function stemNotesJob(id, stem) {
       (source.script === 'vocal_melody.py' ? ensureCrepe() : Promise.resolve(true))
         .then((ok) =>
           ok
-            ? T.runTool(T.PYTHON, [T.toolScript(source.script), src, cache, ...(source.script === 'stem_notes.py' ? [stem] : [])], { timeoutMs: 20 * 60 * 1000 })
+            ? T.runTool(T.PYTHON, [T.toolScript(source.script), src, cache, ...(source.script === 'stem_notes.py' ? [stem] : [])], { ...(background ? BG : {}), timeoutMs: 20 * 60 * 1000 })
             : // Sin CREPE: la voz como antes (Basic Pitch).
-              T.runTool(T.PYTHON, [T.toolScript('stem_notes.py'), src, cache, stem], { timeoutMs: 20 * 60 * 1000 }),
+              T.runTool(T.PYTHON, [T.toolScript('stem_notes.py'), src, cache, stem], { ...(background ? BG : {}), timeoutMs: 20 * 60 * 1000 }),
         )
         .then(() => T.readJson(cache, null))
         .catch((err) => {
@@ -361,7 +386,7 @@ function beatsJob(id) {
 // tools/instruments.py escucha las pistas «otros», «piano» y «batería» y dice qué instrumentos suenan
 // y cuándo (violín, trompeta, saxo, flauta, acordeón…). Se guarda en instruments.json.
 const instrumentJobs = new Map();
-function instrumentsJob(id) {
+function instrumentsJob(id, background = false) {
   const dir = entryDir(id);
   const cache = path.join(dir, 'instruments.json');
   const cached = T.readJson(cache, null);
@@ -371,7 +396,7 @@ function instrumentsJob(id) {
   if (!instrumentJobs.has(id)) {
     instrumentJobs.set(
       id,
-      T.runTool(T.PYTHON, [T.toolScript('instruments.py'), cache, ...srcs], { timeoutMs: 20 * 60 * 1000 })
+      T.runTool(T.PYTHON, [T.toolScript('instruments.py'), cache, ...srcs], { ...(background ? BG : {}), timeoutMs: 20 * 60 * 1000 })
         .then(() => T.readJson(cache, null))
         .catch((err) => {
           console.error('Instrumentos:', err);
@@ -390,7 +415,7 @@ function instrumentsJob(id) {
 // mucho más exacto que transcribir de oído: se guarda en video-tab.json y la app la muestra la primera.
 const VIDEO_TAB_VERSION = 1;
 const videoTabJobs = new Map();
-function videoTabJob(id) {
+function videoTabJob(id, background = false) {
   const dir = entryDir(id);
   const cache = path.join(dir, 'video-tab.json');
   const cached = T.readJson(cache, null);
@@ -403,7 +428,7 @@ function videoTabJob(id) {
     videoTabJobs.set(
       id,
       (async () => {
-        await T.runTool(T.PYTHON, [T.toolScript('tab_from_video.py'), video, ffmpeg, cache], { timeoutMs: 30 * 60 * 1000 });
+        await T.runTool(T.PYTHON, [T.toolScript('tab_from_video.py'), video, ffmpeg, cache], { ...(background ? BG : {}), timeoutMs: 30 * 60 * 1000 });
         let data = T.readJson(cache, null);
         if (!data?.found) {
           T.writeJson(cache, { found: false, version: VIDEO_TAB_VERSION, aligned: 0 });
@@ -530,6 +555,7 @@ function lyricsJob(id, options = {}) {
     await ensureWhisper();
     const language = typeof options.language === 'string' && /^[a-z]{2}$/.test(options.language) ? options.language : 'auto';
     await T.runTool(T.PYTHON, [T.toolScript('lyrics.py'), src, cache, path.join(T.TOOLS_DIR, 'whisper-models'), language, String(T.readJson(path.join(dir, 'meta.json'), {}).title ?? '')], {
+      ...(options.background ? BG : {}),
       timeoutMs: 30 * 60 * 1000,
       onLine: (line) => {
         if (!/[%|]/.test(line)) lyricsProgress(key, line.trim());
@@ -585,7 +611,7 @@ function registerMedia() {
     if (!name) throw new Error('Pista no válida.');
     return new Uint8Array(fs.readFileSync(path.join(entryDir(id), `${name}.mp3`)));
   });
-  ipcMain.handle('media:stem-notes', (_e, id, stem) => stemNotesJob(String(id), stem));
+  ipcMain.handle('media:stem-notes', (_e, id, stem, background) => stemNotesJob(String(id), stem, !!background));
   ipcMain.handle('media:hq-status', (_e, id) => hqStatus(String(id)));
   ipcMain.handle('media:hq-notes', (_e, id) => hqJob(String(id)));
   ipcMain.handle('media:hq-reset', (_e, id) => {
@@ -604,7 +630,7 @@ function registerMedia() {
     fs.renameSync(tmp, file);
     return true;
   });
-  ipcMain.handle('media:instruments', (_e, id) => instrumentsJob(String(id)));
+  ipcMain.handle('media:instruments', (_e, id, background) => instrumentsJob(String(id), !!background));
   ipcMain.handle('media:video-tab', (_e, id) => videoTabJob(String(id)));
   // Notas corregidas a mano (<pista>-notes-edited.json, p. ej. el violín). Es un archivo aparte:
   // recalcular las automáticas (<pista>-notes.json) nunca lo toca. Guardar null es «volver a la
@@ -726,7 +752,10 @@ function registerMedia() {
     void shell.openPath(entryDir(id));
     return true;
   });
-  // Retomar lo que quedó a medias.
+  ipcMain.handle('media:pause-state', () => pauseState());
+  ipcMain.handle('media:set-paused', (_e, paused) => setPaused(!!paused));
+  // Retomar lo que quedó a medias (si lo dejaste en pausa, sigue en pausa).
+  if (T.readJson(pauseFile(), null)?.paused) void T.pauseGroup('songs');
   for (const e of listEntries()) if (e.status === 'pending' || e.status === 'working') enqueue(e.id);
 }
 

@@ -18,16 +18,16 @@ interface EditNote {
 const DURATIONS: { beats: number; label: string; name: string }[] = [
   { beats: 4, label: '𝅝', name: 'Redonda' },
   { beats: 2, label: '𝅗𝅥', name: 'Blanca' },
-  { beats: 1.5, label: '.', name: 'Negra c/puntillo' },
-  { beats: 1, label: '', name: 'Negra' },
-  { beats: 0.5, label: '', name: 'Corchea' },
+  { beats: 1.5, label: '♩.', name: 'Negra c/puntillo' },
+  { beats: 1, label: '♩', name: 'Negra' },
+  { beats: 0.5, label: '♪', name: 'Corchea' },
   { beats: 0.25, label: '𝅘𝅥𝅯', name: 'Semicorchea' },
 ];
 
 const ACCIDENTALS: { value: number; label: string }[] = [
-  { value: -1, label: '' },
-  { value: 0, label: '' },
-  { value: 1, label: '' },
+  { value: -1, label: '♭' },
+  { value: 0, label: '♮' },
+  { value: 1, label: '♯' },
 ];
 
 // F5 está en la línea superior de la clave de sol. Valor diatónico = octava*7 + grado (C=0).

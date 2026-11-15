@@ -39,9 +39,62 @@ function toolsStatus() {
  * Lanza un proceso y espera a que termine. `onLine` recibe cada línea de salida (progreso).
  * Rechaza con el final de la salida de error si el código no es 0.
  */
-function runTool(file, args, { onLine, timeoutMs = 30 * 60 * 1000, cwd, onSpawn } = {}) {
+/* ---------------- Grupos que se pueden pausar (p. ej. el procesado de canciones) ---------------- */
+// Un proceso lanzado con `group` se congela entero (con sus hijos) al pausar el grupo y sigue donde
+// estaba al reanudarlo: no se pierde lo hecho. Mientras está pausado no arranca ninguno nuevo del grupo
+// y su tiempo límite no corre.
+const groups = new Map(); // nombre -> { paused, children: Set, waiters: [] }
+const groupOf = (name) => {
+  if (!groups.has(name)) groups.set(name, { paused: false, children: new Set(), waiters: [] });
+  return groups.get(name);
+};
+const SUSPEND_PS = (action, pids) =>
+  `Add-Type -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);' -Name Nt -Namespace Im;` +
+  `$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId; $todo = [System.Collections.ArrayList]@(${pids.join(',')}); $seen = @{};` +
+  `while ($todo.Count) { $p = $todo[0]; $todo.RemoveAt(0); if ($seen[$p]) { continue }; $seen[$p] = 1; foreach ($c in $all) { if ($c.ParentProcessId -eq $p) { [void]$todo.Add($c.ProcessId) } } };` +
+  `foreach ($p in $seen.Keys) { try { [void][Im.Nt]::Nt${action}Process((Get-Process -Id $p -ErrorAction Stop).Handle) } catch {} }`;
+function signalTree(action, pids) {
+  if (!pids.length || process.platform !== 'win32') return Promise.resolve();
+  return new Promise((resolve) => {
+    const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', SUSPEND_PS(action, pids)], { windowsHide: true });
+    ps.on('close', () => resolve());
+    ps.on('error', () => resolve());
+  });
+}
+function isGroupPaused(name) {
+  return groupOf(name).paused;
+}
+async function pauseGroup(name) {
+  const g = groupOf(name);
+  if (g.paused) return;
+  g.paused = true;
+  for (const c of g.children) c.pausedAt = Date.now();
+  await signalTree('Suspend', [...g.children].map((c) => c.pid).filter(Boolean));
+}
+async function resumeGroup(name) {
+  const g = groupOf(name);
+  if (!g.paused) return;
+  g.paused = false;
+  await signalTree('Resume', [...g.children].map((c) => c.pid).filter(Boolean));
+  for (const c of g.children) c.onResume?.();
+  for (const w of g.waiters.splice(0)) w();
+}
+const waitGroup = (name) => (groupOf(name).paused ? new Promise((r) => groupOf(name).waiters.push(r)) : Promise.resolve());
+
+async function runTool(file, args, options = {}) {
+  if (options.group) await waitGroup(options.group);
+  return runToolNow(file, args, options);
+}
+
+function runToolNow(file, args, { onLine, timeoutMs = 30 * 60 * 1000, cwd, onSpawn, group } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(file, args, { windowsHide: true, cwd, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' } });
+    const g = group ? groupOf(group) : null;
+    g?.children.add(child);
+    if (g?.paused && child.pid) {
+      child.pausedAt = Date.now();
+      void signalTree('Suspend', [child.pid]);
+    }
     // Las herramientas (separar pistas, transcribir, leer partituras) van con prioridad baja: trabajan
     // igual, pero nunca le quitan fluidez a lo que haces en la app (medido: el karaoke daba tirones
     // mientras se rehacía el piano de las canciones en segundo plano).
@@ -66,16 +119,31 @@ function runTool(file, args, { onLine, timeoutMs = 30 * 60 * 1000, cwd, onSpawn 
     };
     child.stdout.on('data', (c) => feed(c, false));
     child.stderr.on('data', (c) => feed(c, true));
-    const timer = setTimeout(() => {
-      child.kill();
-      reject(new Error('El proceso tardó demasiado y se canceló.'));
-    }, timeoutMs);
+    // El tiempo límite no corre mientras el grupo está pausado.
+    let deadline = Date.now() + timeoutMs;
+    let timer;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (g?.paused) return; // al reanudar se vuelve a armar
+        child.kill();
+        reject(new Error('El proceso tardó demasiado y se canceló.'));
+      }, Math.max(0, deadline - Date.now()));
+    };
+    child.onResume = () => {
+      if (child.pausedAt) deadline += Date.now() - child.pausedAt;
+      child.pausedAt = null;
+      arm();
+    };
+    arm();
     child.on('error', (e) => {
       clearTimeout(timer);
+      g?.children.delete(child);
       reject(e);
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      g?.children.delete(child);
       if (code === 0) resolve(out);
       else reject(new Error(err.trim().split(/\r?\n/).slice(-3).join(' ') || `Terminó con código ${code}`));
     });
@@ -173,6 +241,9 @@ module.exports = {
   findOnPath,
   toolsStatus,
   runTool,
+  pauseGroup,
+  resumeGroup,
+  isGroupPaused,
   readMxl,
   broadcast,
   documentsDir,

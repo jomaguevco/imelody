@@ -136,3 +136,20 @@ describe('la voz no salta de octava (OctaveShift)', () => {
     expect(oct.shift()).toBe(1);
   });
 });
+describe('foldReading sin barra o con tu voz ya sonando (sesión real 14-nov)', () => {
+  it('sin barra cerca, un error de octava se lleva a lo que venías cantando', () => {
+    expect(foldReading(70, 58, [])).toBeCloseTo(58, 5);
+  });
+  it('sin barra cerca, el periodo triple (octava y quinta) también', () => {
+    expect(foldReading(77.02, 58, [])).toBeCloseTo(58, 5);
+  });
+  it('sin barra, un cambio de nota de verdad pasa', () => {
+    expect(foldReading(63, 58, [])).toBe(63);
+  });
+  it('con barra, no salta de octava sobre la misma nota (56 ↔ 68)', () => {
+    expect(foldReading(68, 56, [64])).toBeCloseTo(56, 5);
+  });
+  it('con barra, si la lectura cae justo en la nota se cree', () => {
+    expect(foldReading(64.5, 52, [64])).toBe(64.5);
+  });
+});

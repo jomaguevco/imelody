@@ -223,14 +223,26 @@ const analysisCache = new Map<string, MediaAnalysisResult>();
 const stemNotesCache = new Map<string, StemNotes>();
 /** Transcripciones en marcha: si se pide otra vez la misma (al reabrir el vídeo), se espera esa. */
 const stemNotesInFlight = new Map<string, Promise<{ notes: [number, number, number, number][]; lead?: [number, number, number, number][]; layers?: { split?: string } } | null>>();
-function fetchStemNotes(bridge: NonNullable<NonNullable<ReturnType<typeof desktop>>['media']>, id: string, stem: 'guitar' | 'bass' | 'piano' | 'vocals' | 'other' | 'violin') {
+function fetchStemNotes(bridge: NonNullable<NonNullable<ReturnType<typeof desktop>>['media']>, id: string, stem: 'guitar' | 'bass' | 'piano' | 'vocals' | 'other' | 'violin', background = false) {
   const key = `${id}|${stem}`;
   let p = stemNotesInFlight.get(key);
   if (!p) {
-    p = (bridge.stemNotes?.(id, stem) ?? Promise.resolve(null)).catch(() => null).finally(() => stemNotesInFlight.delete(key));
+    p = (bridge.stemNotes?.(id, stem, background) ?? Promise.resolve(null)).catch(() => null).finally(() => stemNotesInFlight.delete(key));
     stemNotesInFlight.set(key, p);
   }
   return p;
+}
+/** Pausa del procesado de canciones (botón de la lista): lo que se prepara detrás espera aquí. */
+let pausedNow = false;
+let resumeWaiters: (() => void)[] = [];
+function setPausedNow(p: boolean) {
+  pausedNow = p;
+  if (!p) for (const r of resumeWaiters.splice(0)) r();
+}
+function untilResumed(say?: (msg: string) => void): Promise<void> {
+  if (!pausedNow) return Promise.resolve();
+  say?.('En pausa');
+  return new Promise((r) => resumeWaiters.push(r));
 }
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -466,6 +478,21 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
 
+  const [processingPaused, setProcessingPaused] = useState(false);
+  useEffect(() => {
+    if (!bridge?.pauseState) return;
+    const apply = (st: { paused: boolean }) => {
+      setPausedNow(st.paused);
+      setProcessingPaused(st.paused);
+    };
+    void bridge.pauseState().then(apply);
+    return bridge.onPaused?.(apply);
+  }, [bridge]);
+  const togglePaused = () => void bridge?.setPaused?.(!processingPaused).then((st) => {
+    setPausedNow(st.paused);
+    setProcessingPaused(st.paused);
+  });
+
   useEffect(() => {
     if (!bridge) return;
     void bridge.list().then(setItems);
@@ -513,7 +540,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
     mascot.status('prep', null);
   }, []);
   useEffect(() => {
-    if (!bridge || openId || prepRunning.current) return;
+    if (!bridge || openId || prepRunning.current || processingPaused) return;
     const next = items.find((m) => m.status === 'ready' && !prepDone.current.has(m.id));
     if (!next) return;
     prepRunning.current = true;
@@ -541,15 +568,18 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
         const current = { ...(stemNotesCache.get(id) ?? {}) };
         for (const s of stems) {
           if (current[s]?.status === 'done' || current[s]?.status === 'none') continue;
+          await untilResumed(say);
           say(`Preparando las partituras (${STEM_LABEL[s].toLowerCase()})…`);
-          const res = await fetchStemNotes(bridge, id, s);
+          const res = await fetchStemNotes(bridge, id, s, true);
           current[s] = res?.notes.length ? { status: 'done', notes: res.notes, lead: res.lead, layers: res.layers } : { status: 'none' };
           stemNotesCache.set(id, { ...current });
         }
-        const inst = await bridge.instruments?.(id).catch(() => null);
+        await untilResumed(say);
+        const inst = await bridge.instruments?.(id, true).catch(() => null);
         if (inst?.instruments?.some((i) => i.id === 'violin') && current.violin?.status !== 'done') {
+          await untilResumed(say);
           say('Preparando la partitura del violín…');
-          const res = await fetchStemNotes(bridge, id, 'violin');
+          const res = await fetchStemNotes(bridge, id, 'violin', true);
           current.violin = res?.notes.length ? { status: 'done', notes: res.notes } : { status: 'none' };
           stemNotesCache.set(id, { ...current });
         }
@@ -557,8 +587,9 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
         if (bridge.lyrics && next.stems.includes('vocals')) {
           const l = await bridge.lyrics(id).catch(() => null);
           if (!l) {
+            await untilResumed(say);
             say('Preparando la letra…');
-            await bridge.lyrics(id, { create: true }).catch(() => null);
+            await bridge.lyrics(id, { create: true, background: true }).catch(() => null);
           }
         }
         say(result ? '✓ Todo preparado' : 'No se pudieron sacar los acordes');
@@ -570,7 +601,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bridge, openId, items, prepTick]);
+  }, [bridge, openId, items, prepTick, processingPaused]);
 
   /* ---------- Navegación: la lista o un vídeo abierto, nunca las dos ---------- */
   const listScroll = useRef(0);
@@ -940,6 +971,19 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
         <button className="btn ghost" onClick={() => void bridge.addFile()}>＋ Archivo de mi PC…</button>
       </div>
       {error && <p className="notice-warn">{error}</p>}
+
+      {bridge.setPaused && (processingPaused || items.some((m) => m.status === 'pending' || m.status === 'working') || Object.values(prep).some((p) => !p.startsWith('✓') && !/No se pud/.test(p))) && (
+        <div className={`processing-bar ${processingPaused ? 'paused' : ''}`}>
+          <span>
+            {processingPaused
+              ? '⏸ Procesado en pausa: las canciones pendientes esperan y la que iba a medias sigue donde se quedó al reanudar.'
+              : 'Se están procesando canciones. Si el karaoke va lento, pausa el procesado.'}
+          </span>
+          <button className={processingPaused ? 'btn' : 'btn ghost'} onClick={togglePaused}>
+            {processingPaused ? '▶ Reanudar procesado' : '⏸ Pausar procesado'}
+          </button>
+        </div>
+      )}
 
       <div className="sheet-library" style={{ marginTop: 12 }}>
         {items.length === 0 && <p className="muted">Todavía no hay vídeos.</p>}

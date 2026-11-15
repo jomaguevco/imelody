@@ -10,6 +10,9 @@ En ukelele (vídeo con TAB) no mejoró a Basic Pitch: el ukelele sigue en stem_n
 
 guitar-ft.safetensors (13-11-2026) = «guitar-gaps-paper-version-12200_iterations» de Riley (mismo repo, MIT):
   GuitarSet-05 0,949 · pista Demucs 0,823 · eléctrica DI (EGDB test) 0,878 (kroma: 0,917 · 0,782 · 0,858).
+guitar-ft.safetensors (14-11-2026) = esa red afinada 6000 pasos con GAPS + EGDB DI y acompañamiento (batería, bajo,
+  voz) por encima: GuitarSet-05 0,941 · pista Demucs 0,825 · mezcla entera 0,760 · EGDB DI 0,880 · EGDB con ampli
+  0,672 (la de Riley: 0,529) · grabaciones reales 0,901. La anterior queda en guitar-paper12200.safetensors.bak.
 
 Si hay una versión afinada en casa (guitar-ft.safetensors, mismo formato), se usa esa.
 """

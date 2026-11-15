@@ -83,8 +83,28 @@ def main():
     src, out = sys.argv[1], sys.argv[2]
     fmin = float(sys.argv[3]) if len(sys.argv) > 3 else 180.0
     fmax = float(sys.argv[4]) if len(sys.argv) > 4 else 3500.0
-    notes = transcribe(src, fmin, fmax)
-    json.dump({"model": "pyin-segment-1", "notes": notes}, open(out, "w", encoding="utf-8"))
+    model = "pyin-segment-1"
+    notes = None
+    # La red afinada para violín (violin_kong.py), si está instalada; si falla o no está, pYIN como siempre.
+    try:
+        import os
+
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import violin_kong
+
+        if violin_kong.available():
+            notes = violin_kong.transcribe(src)
+            model = violin_kong.model_name()
+    except Exception as e:  # noqa: BLE001
+        print("red de violín no disponible:", e)
+        notes = None
+    if notes is None:
+        notes = transcribe(src, fmin, fmax)
+    # La misma versión que espera media.cjs (NOTES_VERSION.violin): si cambia, las canciones se rehacen solas.
+    data = {"model": model, "notes": notes}
+    if model != "pyin-segment-1":
+        data["version"] = "kong-violin-1"
+    json.dump(data, open(out, "w", encoding="utf-8"))
     print(f"{len(notes)} notas")
 
 
