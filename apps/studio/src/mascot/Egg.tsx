@@ -15,7 +15,11 @@ export type EggMode = 'idle' | 'crack' | 'appear';
 const CRACK_MS = 850;
 const APPEAR_MS = 480;
 
-export function Egg({ size, mode, onClick, onHatched, title, still = false }: { size: number; mode: EggMode; onClick?: () => void; onHatched?: () => void; title?: string; still?: boolean }) {
+export function Egg({ size, mode, onClick, onHatched, title, still = false, calm = false }: { size: number; mode: EggMode; onClick?: () => void; onHatched?: () => void; title?: string; still?: boolean; calm?: boolean }) {
+  /* `calm` (huevo del escritorio, 14-nov: «muy grande, que no sea llamativo»): casi quieto, sin golpecitos desde
+     dentro y a ~20 fps (apenas gasta gráfica mientras usas otras aplicaciones). */
+  const calmRef = useRef(calm);
+  calmRef.current = calm;
   const ref = useRef<HTMLCanvasElement>(null);
   // Quieto (mientras cantas en el karaoke): se pinta una vez y no se vuelve a pintar; no gasta gráfica.
   const stillRef = useRef(still);
@@ -125,9 +129,11 @@ export function Egg({ size, mode, onClick, onHatched, title, still = false }: { 
         const p = Math.min(1, age / APPEAR_MS);
         scale = p < 1 ? 0.35 + 0.65 * (1 + 2.2 * Math.pow(p - 1, 3) + 1.2 * Math.pow(p - 1, 2)) : 1;
       }
-      let roll = 0.06 * Math.sin(t * 1.4);
+      const quiet = calmRef.current && m === 'idle';
+      let roll = (quiet ? 0.02 : 0.06) * Math.sin(t * 1.4);
       let knock = 0;
-      if (now > knockAt) {
+      if (quiet) knockAt = Math.max(knockAt, now + 1000);
+      else if (now > knockAt) {
         const k = (now - knockAt) / 420;
         if (k < 1) {
           roll += 0.13 * Math.sin(k * Math.PI * 4) * (1 - k);
@@ -160,7 +166,7 @@ export function Egg({ size, mode, onClick, onHatched, title, still = false }: { 
         time: t,
         sx,
         sy,
-        turn: 0.25 * Math.sin(t * 0.5),
+        turn: (quiet ? 0.08 : 0.25) * Math.sin(t * 0.5),
         tilt: 0,
         eyeStyle: split > 0 && split < 0.85 ? [1, 1] : [0, 0],
         eyeVS: [1, 1],
@@ -183,6 +189,7 @@ export function Egg({ size, mode, onClick, onHatched, title, still = false }: { 
       });
     };
     let stillDrawn = false;
+    let lastCalm = 0;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
       const { mode: m, at } = modeRef.current;
@@ -191,6 +198,8 @@ export function Egg({ size, mode, onClick, onHatched, title, still = false }: { 
         if (stillDrawn) return;
         stillDrawn = true;
       } else stillDrawn = false;
+      if (calmRef.current && m === 'idle' && now - lastCalm < 48) return;
+      lastCalm = now;
       const t = (now - t0) / 1000;
       if (glr) {
         renderGL(now, m, age, t);
@@ -212,8 +221,10 @@ export function Egg({ size, mode, onClick, onHatched, title, still = false }: { 
         alpha = Math.min(1, p * 2.5);
       }
       // Balanceo suave y, de vez en cuando, un golpecito desde dentro.
-      let rot = 0.05 * Math.sin(t * 1.4);
-      if (now > knockAt) {
+      const quiet2 = calmRef.current && m === 'idle';
+      let rot = (quiet2 ? 0.015 : 0.05) * Math.sin(t * 1.4);
+      if (quiet2) knockAt = Math.max(knockAt, now + 1000);
+      else if (now > knockAt) {
         const k = (now - knockAt) / 420;
         if (k < 1) rot += 0.12 * Math.sin(k * Math.PI * 4) * (1 - k);
         else knockAt = now + 3500 + Math.random() * 4000;

@@ -1251,8 +1251,8 @@ export function DesktopBuddy() {
           onPointerEnter={() => (touched.current = performance.now())}
           onClickCapture={onClickCapture}
         >
-          <DyliSlot awake={awake} size={120} onEggClick={() => setDyliHome('desk')} eggTitle="Dyli está en la app: toca el huevo para traerlo aquí (o arrástralo para moverlo)">
-            <Mascot size={120} getState={getState} onClick={toggleMenu} title="Dyli: clic para ver qué puedo hacer; arrástrame para moverme" />
+          <DyliSlot awake={awake} size={84} eggScale={0.5} onEggClick={() => setDyliHome('desk')} eggTitle="Dyli está en la app: toca el huevo para traerlo aquí (o arrástralo para moverlo)">
+            <Mascot size={84} getState={getState} onClick={toggleMenu} title="Dyli: clic para ver qué puedo hacer; arrástrame para moverme" />
           </DyliSlot>
         </div>
       </div>

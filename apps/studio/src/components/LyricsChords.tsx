@@ -13,7 +13,7 @@ export type LyricsSource = 'official' | 'transcribed' | 'edited';
  * oficial (o se elige), la transcrita; y si se corrigió a mano, la corregida (nunca se pisa).
  * Se comparte con la práctica de canto.
  */
-export function useLyrics(id: string | null) {
+export function useLyrics(id: string | null, enabled = true) {
   const bridge = desktop()?.media;
   const [transcribed, setTranscribed] = useState<LyricsData | null>(null);
   const [official, setOfficial] = useState<OfficialLyricsRecord | null>(null);
@@ -52,6 +52,13 @@ export function useLyrics(id: string | null) {
     void (async () => {
       const l = await bridge.lyrics!(id).catch(() => null);
       if (!alive) return;
+      // Sin pedir la letra al analizar el vídeo: solo se enseña la que ya hubiera, no se saca nada.
+      if (!enabled) {
+        if (l) setTranscribed(l);
+        const o = await bridge.officialLyrics?.(id, { cachedOnly: true }).catch(() => null);
+        if (alive && o) setOfficial(o);
+        return;
+      }
       if (!l) {
         // Aún sin letra: se saca sola (oficial y transcrita), sin pulsar nada.
         void createRef.current(false);
@@ -78,7 +85,7 @@ export function useLyrics(id: string | null) {
       alive = false;
       off?.();
     };
-  }, [id, bridge]);
+  }, [id, bridge, enabled]);
 
   const save = async (next: LyricsData) => {
     setTranscribed({ ...next, edited: true });

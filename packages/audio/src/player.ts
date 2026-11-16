@@ -147,6 +147,28 @@ const INSTRUMENT_MAP: Record<string, InstrumentPreset> = Object.fromEntries(
   INSTRUMENT_PRESETS.map((p) => [p.id, p]),
 );
 
+/**
+ * Cómo suena una progresión (14-nov: «que las progresiones sean rasgueos, más vivos, o que me dé elección»).
+ * Los rasgueos tocan cuerda a cuerda (abajo: de la grave a la aguda; arriba: solo las agudas, al revés y más
+ * suave), con acentos y un poco de variación humana; el arpegio es un punteo p-i-m-a.
+ */
+export type ProgressionStyle = 'pop' | 'balada' | 'rock' | 'reggae' | 'arpegio' | 'bloque';
+export const PROGRESSION_STYLES: { id: ProgressionStyle; label: string; hint: string }[] = [
+  { id: 'pop', label: 'Rasgueo pop', hint: 'Abajo, abajo-arriba, arriba-abajo-arriba: el de la mayoría de canciones' },
+  { id: 'balada', label: 'Balada', hint: 'Rasgueo suave y abierto, deja sonar las cuerdas' },
+  { id: 'rock', label: 'Rock', hint: 'Corcheas hacia abajo con acento en cada pulso' },
+  { id: 'reggae', label: 'Reggae / ska', hint: 'Golpes cortos a contratiempo' },
+  { id: 'arpegio', label: 'Arpegio', hint: 'Punteado nota a nota (bajo y luego las agudas)' },
+  { id: 'bloque', label: 'Acorde entero', hint: 'Cada acorde de golpe, como antes' },
+];
+/** Patrones en corcheas (8 por compás): A = abajo, R = arriba, a = abajo corto (apagado), · = nada. */
+const STRUM_PATTERNS: Record<Exclude<ProgressionStyle, 'arpegio' | 'bloque'>, string> = {
+  pop: 'A·AR·RAR',
+  balada: 'A···A·R·',
+  rock: 'AAAAAAAA',
+  reggae: '·a·a·a·a',
+};
+
 export const DEFAULT_INSTRUMENT = 'piano';
 /** Si las muestras de un instrumento no cargan, suena este sintetizador en su lugar. */
 const FALLBACK_SYNTH = 'triangle';
@@ -599,6 +621,62 @@ export class Player {
       }, i * secondsEach);
     });
     return this.runTransport(chords.length * secondsEach);
+  }
+
+  /**
+   * Una progresión tocada con un estilo (rasgueo, arpegio o en bloque): un compás de `beatsPerChord` pulsos por
+   * acorde a `bpm`. Devuelve la duración total en segundos.
+   */
+  async playProgressionStyled(
+    chords: Chord[],
+    bpm: number,
+    style: ProgressionStyle = 'pop',
+    opts: { beatsPerChord?: number; instrument?: string } = {},
+  ): Promise<number> {
+    if (style === 'bloque') return this.playChordSequence(chords, (60 / bpm) * (opts.beatsPerChord ?? 2), 4, opts);
+    await this.start();
+    const voice = await this.voiceFor(opts.instrument);
+    this.resetTransport();
+    const beat = 60 / bpm;
+    const bar = beat * (opts.beatsPerChord ?? 4);
+    const eighth = bar / 8;
+    const jitter = (ms: number) => ((Math.random() * 2 - 1) * ms) / 1000;
+    chords.forEach((chord, ci) => {
+      // Las «cuerdas»: la fundamental una octava abajo (el bajo) y el acorde encima, de grave a agudo.
+      const upper = voicing(chord, 4).map((p) => this.freq(p)).sort((a, b) => a - b);
+      let bass = upper[0]!;
+      while (bass > 165) bass /= 2;
+      const strings = [bass, ...upper.filter((f) => f > bass * 1.01)];
+      const t0 = ci * bar;
+      if (style === 'arpegio') {
+        // p (bajo) · i · m · a · m · i ... en corcheas.
+        const top = strings.slice(1);
+        const order = [-1, 0, 1, 2, 1, 0, 1, 2].map((k) => (k < 0 || !top.length ? strings[0]! : top[k % top.length]!));
+        order.forEach((f, j) => {
+          const at = t0 + j * eighth + jitter(6);
+          this.transport.schedule((time) => voice.triggerAttackRelease(f, eighth * (j === 0 ? 8 : 4), time, j === 0 ? 0.85 : 0.6 + Math.random() * 0.1), Math.max(0, at));
+        });
+        return;
+      }
+      const pat = STRUM_PATTERNS[style];
+      const hits = [...pat].map((c, j) => ({ c, j })).filter((h) => h.c !== '·');
+      hits.forEach(({ c, j }, k) => {
+        const next = hits[k + 1]?.j ?? 8;
+        const ring = c === 'a' ? eighth * 0.45 : (next - j) * eighth * 1.1 + (k === hits.length - 1 ? eighth : 0);
+        const down = c !== 'R';
+        const set = down ? strings : strings.slice(-Math.min(4, strings.length)).reverse();
+        const accent = j % 2 === 0 ? (j % 4 === 0 ? 1 : 0.88) : 0.7;
+        const base = (style === 'balada' ? 0.6 : style === 'rock' ? 0.8 : 0.72) * accent * (down ? 1 : 0.8);
+        // Velocidad del rasgueo: ~10 ms entre cuerdas hacia abajo, algo más rápido hacia arriba.
+        const gap = (down ? 0.011 : 0.008) * (style === 'balada' ? 1.6 : 1);
+        const at = t0 + j * eighth + jitter(7);
+        set.forEach((f, si) => {
+          const v = Math.min(1, base * (0.92 + Math.random() * 0.16));
+          this.transport.schedule((time) => voice.triggerAttackRelease(f, Math.max(0.08, ring - si * gap), time, v), Math.max(0, at + si * gap));
+        });
+      });
+    });
+    return this.runTransport(chords.length * bar + beat);
   }
 
   /** Reproduce una progresión (cada acorde dura `secondsPerChord`). */

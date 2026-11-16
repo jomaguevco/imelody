@@ -105,7 +105,10 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
   media: {
     list: () => ipcRenderer.invoke('media:list'),
     addFile: () => ipcRenderer.invoke('media:add-file'),
-    addUrl: (url) => ipcRenderer.invoke('media:add-url', url),
+    pickFiles: () => ipcRenderer.invoke('media:pick-files'),
+    addFiles: (paths, plan) => ipcRenderer.invoke('media:add-files', paths, plan),
+    addUrl: (url, plan) => ipcRenderer.invoke('media:add-url', url, plan),
+    extendPlan: (id, plan) => ipcRenderer.invoke('media:extend-plan', id, plan),
     addRecording: (bytes, title) => ipcRenderer.invoke('media:add-recording', bytes, title),
     read: (id, stem) => ipcRenderer.invoke('media:read', id, stem),
     videoUrl: (id) => ipcRenderer.invoke('media:video-url', id),

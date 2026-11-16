@@ -15,6 +15,8 @@ import { VideoInstruments, type MixMode, type StemNotes } from './VideoInstrumen
 import { TAB_REQUEST_KEY, type TabRequest } from './TabsPanel';
 import { LyricsChords, useLyrics } from './LyricsChords';
 import { SingPractice } from './SingPractice';
+import { AnalysisOptions } from './AnalysisOptions';
+import { type AnalysisPlan, EMPTY_PLAN, PARTS, type PartId, explicitPlan, needsInstruments, needsLyrics, needsNotes, normalizePlan, planAdds, planHasAny, planOf } from '../analysisPlan';
 import { lyricsDataLines, voiceActivity } from '@imelody/core';
 import { VIDEO_ANALYSIS_VERSION, loadUserSongs, songFromVideo, upsertUserSong, videoSongOutdated } from '../userSongs';
 
@@ -49,7 +51,15 @@ class StemPlayer {
   private readonly mp3 = new Map<StemId, Uint8Array>();
   private readonly decoding = new Map<StemId, Promise<AudioBuffer | undefined>>();
   private readonly els = new Map<StemId, HTMLAudioElement>();
+  /** Los elementos con el MP3 tal cual (tono original), para volver a ellos. */
+  private readonly origEls = new Map<StemId, HTMLAudioElement>();
+  /** Los de la versión en otro tono (WAV hecho al momento), y sus URL para liberarlos. */
+  private shiftedEls = new Map<StemId, HTMLAudioElement>();
+  private shiftedUrls: string[] = [];
   private readonly gains = new Map<StemId, GainNode>();
+  /** Semitonos que se sube (+) o baja (−) la canción, y su factor de frecuencia (2^(n/12)). */
+  semis = 0;
+  private factor = 1;
   /** Volumen general: todas las pistas pasan por aquí antes de los altavoces. */
   readonly out = (() => {
     const g = this.ctx.createGain();
@@ -106,12 +116,62 @@ class StemPlayer {
     this.ctx.createMediaElementSource(el).connect(gain);
     gain.connect(this.out);
     this.els.set(stem, el);
+    this.origEls.set(stem, el);
     this.gains.set(stem, gain);
+  }
+
+  /**
+   * Sube o baja el tono sin cambiar el tempo (15-nov: «añade el control de tono»). Cada pista se descomprime, se
+   * guarda como WAV diciendo que va a una frecuencia de muestreo ×factor (suena más aguda Y más rápida) y se
+   * reproduce a velocidad 1/factor CONSERVANDO el tono (el estirado de tiempo del propio navegador): queda el tono
+   * nuevo con el tempo de siempre. Dentro de la clase el tiempo de los elementos va en «tiempo de archivo»;
+   * position()/seek()/play() siguen hablando en segundos de la canción.
+   */
+  async setPitch(semis: number): Promise<void> {
+    const n = Math.max(-12, Math.min(12, Math.round(semis)));
+    if (n === this.semis) return;
+    const wasPlaying = this.playing;
+    const at = this.position();
+    let next = new Map<StemId, HTMLAudioElement>();
+    const urls: string[] = [];
+    const factor = 2 ** (n / 12);
+    if (n !== 0) {
+      for (const stem of this.origEls.keys()) {
+        const buf = await this.decode(stem);
+        if (this.closed) return;
+        if (!buf) continue;
+        const url = URL.createObjectURL(wavBlob(buf, Math.round(buf.sampleRate * factor)));
+        urls.push(url);
+        const el = new Audio(url);
+        el.preload = 'auto';
+        el.preservesPitch = true;
+        this.ctx.createMediaElementSource(el).connect(this.gains.get(stem)!);
+        next.set(stem, el);
+      }
+      if (next.size < this.origEls.size) next = new Map(); // alguna pista no se pudo: mejor no mezclar tonos
+      if (!next.size) return;
+    }
+    if (this.closed) return;
+    for (const el of this.els.values()) el.pause();
+    const oldShifted = this.shiftedEls;
+    const oldUrls = this.shiftedUrls;
+    this.semis = next.size ? n : 0;
+    this.factor = next.size ? factor : 1;
+    this.shiftedEls = next;
+    this.shiftedUrls = urls;
+    this.els.clear();
+    for (const [stem, el] of this.origEls) this.els.set(stem, next.get(stem) ?? el);
+    for (const el of oldShifted.values()) el.removeAttribute('src');
+    for (const u of oldUrls) URL.revokeObjectURL(u);
+    this.playing = false;
+    this.offset = at;
+    for (const el of this.els.values()) el.currentTime = at / this.factor;
+    if (wasPlaying) await this.play(at);
   }
 
   get duration(): number {
     // Del propio audio (en cuanto lee la cabecera); si no, de lo ya descomprimido.
-    const fromEls = [...this.els.values()].map((e) => (Number.isFinite(e.duration) ? e.duration : 0));
+    const fromEls = [...this.els.values()].map((e) => (Number.isFinite(e.duration) ? e.duration * this.factor : 0));
     return Math.max(0, ...fromEls, ...[...this.buffers.values()].map((b) => b.duration));
   }
 
@@ -120,15 +180,15 @@ class StemPlayer {
   }
 
   position(): number {
-    return this.master ? this.master.currentTime : this.offset;
+    return this.master ? this.master.currentTime * this.factor : this.offset;
   }
 
   async play(from?: number): Promise<void> {
     await this.ctx.resume();
     const t = from ?? this.position();
     for (const el of this.els.values()) {
-      el.currentTime = t;
-      el.playbackRate = this.rate;
+      el.currentTime = t / this.factor;
+      el.playbackRate = this.rate / this.factor;
     }
     await Promise.all([...this.els.values()].map((el) => el.play().catch(() => {})));
     this.playing = true;
@@ -143,25 +203,26 @@ class StemPlayer {
   seek(t: number): void {
     const target = Math.max(0, Math.min(this.duration, t));
     this.offset = target;
-    for (const el of this.els.values()) el.currentTime = target;
+    for (const el of this.els.values()) el.currentTime = target / this.factor;
   }
 
   setRate(rate: number): void {
     this.rate = rate;
-    for (const el of this.els.values()) el.playbackRate = rate;
+    for (const el of this.els.values()) el.playbackRate = rate / this.factor;
   }
 
   /** Cada pocos ms: mantiene las pistas juntas, repite el tramo del bucle y avisa del final. */
   tick(): void {
     const m = this.master;
     if (!m || !this.playing) return;
-    const t = m.currentTime;
+    const t = m.currentTime; // en tiempo de archivo (song = t × factor)
+    const song = t * this.factor;
     // Un bucle que llega al final de la canción: el audio «termina» antes de llegar a loop.end.
     if (this.loop && m.ended) {
       void this.play(this.loop.start);
       return;
     }
-    if (this.loop && (t >= this.loop.end || t < this.loop.start - 0.5)) {
+    if (this.loop && (song >= this.loop.end || song < this.loop.start - 0.5)) {
       this.seek(this.loop.start);
       return;
     }
@@ -195,14 +256,55 @@ class StemPlayer {
     if (this.closed) return;
     this.closed = true;
     this.offVolume();
-    for (const el of this.els.values()) {
+    for (const el of [...this.origEls.values(), ...this.shiftedEls.values()]) {
       el.pause();
       el.removeAttribute('src');
     }
-    for (const u of this.urls) URL.revokeObjectURL(u);
+    for (const u of [...this.urls, ...this.shiftedUrls]) URL.revokeObjectURL(u);
     void this.ctx.close().catch(() => {});
   }
 }
+/** Una pista como WAV de 16 bits, con la frecuencia de muestreo que se indique en la cabecera. */
+function wavBlob(buf: AudioBuffer, rate: number): Blob {
+  const ch = Math.min(2, buf.numberOfChannels);
+  const n = buf.length;
+  const data = new ArrayBuffer(44 + n * ch * 2);
+  const v = new DataView(data);
+  const str = (o: number, t: string) => {
+    for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i));
+  };
+  str(0, 'RIFF');
+  v.setUint32(4, 36 + n * ch * 2, true);
+  str(8, 'WAVE');
+  str(12, 'fmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, ch, true);
+  v.setUint32(24, rate, true);
+  v.setUint32(28, rate * ch * 2, true);
+  v.setUint16(32, ch * 2, true);
+  v.setUint16(34, 16, true);
+  str(36, 'data');
+  v.setUint32(40, n * ch * 2, true);
+  const pcm = new Int16Array(data, 44);
+  const chans = Array.from({ length: ch }, (_, c) => buf.getChannelData(c));
+  for (let i = 0, k = 0; i < n; i++) {
+    for (let c = 0; c < ch; c++, k++) {
+      const x = chans[c]![i]!;
+      pcm[k] = x <= -1 ? -32768 : x >= 1 ? 32767 : Math.round(x * 32767);
+    }
+  }
+  return new Blob([data], { type: 'audio/wav' });
+}
+
+/** Una tonalidad subida o bajada n semitonos (para enseñar el tono nuevo). */
+function shiftKey<K extends { tonic: { letter: string; accidental: number }; mode: 'major' | 'minor' }>(k: K, n: number): K {
+  if (!n) return k;
+  const name = k.tonic.letter + (k.tonic.accidental > 0 ? '#'.repeat(k.tonic.accidental) : 'b'.repeat(-k.tonic.accidental));
+  const c = parseChordSymbol(transposeSymbol(name, n));
+  return c ? { ...k, tonic: c.root } : k;
+}
+
 /** Mezcla a mono las pistas indicadas. */
 function monoMix(buffers: AudioBuffer[]): Float32Array | null {
   if (!buffers.length) return null;
@@ -260,7 +362,7 @@ function analyzeVideo(
   id: string,
   stems: StemId[],
   decode: (s: StemId) => Promise<AudioBuffer | undefined>,
-  hooks: { onProgress?: (p: number) => void; onNotes?: (notes: StemNotes) => void; onWorking?: (msg: string | null) => void } = {},
+  hooks: { onProgress?: (p: number) => void; onNotes?: (notes: StemNotes) => void; onWorking?: (msg: string | null) => void; plan?: AnalysisPlan } = {},
 ): Promise<MediaAnalysisResult | null> {
   const running = analysisInFlight.get(id);
   if (running) {
@@ -274,7 +376,8 @@ function analyzeVideo(
       const LABEL = { bass: 'el bajo', guitar: 'la guitarra', piano: 'el piano' } as const;
       const current = { ...(stemNotesCache.get(id) ?? {}) };
       for (const stem of ['bass', 'guitar', 'piano'] as const) {
-        if (!stems.includes(stem)) continue;
+        // Las notas de la red afinan los acordes, pero solo se sacan si se pidió ese instrumento (si no, acordes del audio).
+        if (!stems.includes(stem) || (hooks.plan && !needsNotes(hooks.plan, stem))) continue;
         if (current[stem]?.status === 'done' && current[stem]!.notes) {
           neural[stem] = current[stem]!.notes;
           continue;
@@ -346,12 +449,38 @@ async function savedAnalysis(bridge: MediaBridge, id: string): Promise<MediaAnal
   return null;
 }
 
+/** Algo que no se pidió al añadir el vídeo: se dice y se puede pedir ahora. */
+function NotAsked({ what, onAsk }: { what: string; onAsk?: () => void }) {
+  return (
+    <div className="ana-notasked">
+      <p className="muted">No pediste {what} al analizar este vídeo.</p>
+      {onAsk && <button className="btn small" onClick={onAsk}>Analizar {what} ahora</button>}
+    </div>
+  );
+}
+
 export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOpenExplore, onOpenScore }: { active?: boolean; onOpenProgressions: () => void; onOpenTabs?: () => void; onOpenExplore?: (songId?: string) => void; onOpenScore?: (id: string) => void }) {
   const bridge = desktop()?.media;
   const [items, setItems] = useState<MediaMeta[]>([]);
   const [url, setUrl] = useState('');
+  /** Archivos elegidos de tu PC, a la espera de elegir qué analizar. */
+  const [files, setFiles] = useState<string[]>([]);
+  /** Qué analizar del vídeo que se va a añadir: empieza vacío y «Analizar» no se activa hasta elegir algo. */
+  const [plan, setPlan] = useState<AnalysisPlan>(EMPTY_PLAN);
+  /** «Analizar más cosas» de un vídeo abierto. */
+  const [morePlan, setMorePlan] = useState<AnalysisPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const open = items.find((m) => m.id === openId) ?? null;
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const lyricsWanted = !!open && needsLyrics(planOf(open));
+  const lyrics = useLyrics(openId, lyricsWanted);
+  const lyricWords = useMemo(() => (lyrics.lyrics ? lyrics.lyrics.segments.flatMap((sg) => sg.words.map((w) => ({ start: w.start, end: w.end }))) : undefined), [lyrics.lyrics]);
+  /** Qué se pidió analizar de cada vídeo (los de antes: todo). Todo lo que se hace solo mira esto. */
+  const planFor = (id: string) => planOf(itemsRef.current.find((m) => m.id === id) ?? {});
+  const openPlan = open ? planOf(open) : null;
+  const openPlanKey = openPlan ? JSON.stringify(openPlan) : '';
   const [loading, setLoading] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<MediaAnalysisResult | null>(null);
   const [analysisProgress, setAnalysisProgress] = useState<number | null>(null);
@@ -405,7 +534,6 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   const [view, setView] = useState<'none' | 'lyrics' | 'sing'>('none');
   const viewRef = useRef(view);
   viewRef.current = view;
-  const lyrics = useLyrics(openId);
   // Al cantar, la voz original se quita (karaoke); al salir, vuelve como estaba.
   const voiceBeforeSing = useRef<number | null>(null);
   useEffect(() => {
@@ -425,7 +553,6 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   useEffect(() => onMasterVolume(setVolumeState), []);
   const playheadRef = useRef<HTMLElement>(null);
   const getPosition = useCallback(() => playerRef.current?.position() ?? 0, []);
-  const lyricWords = useMemo(() => (lyrics.lyrics ? lyrics.lyrics.segments.flatMap((sg) => sg.words.map((w) => ({ start: w.start, end: w.end }))) : undefined), [lyrics.lyrics]);
   const [useCapo, setUseCapo] = useState(false);
   const [stemNotes, setStemNotes] = useState<StemNotes>({});
   // Bajo y guitarra en alta calidad (MuScriptor): estado del vídeo abierto.
@@ -434,13 +561,15 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   // Qué instrumentos suenan (se reconoce una vez y se guarda junto a las pistas).
   useEffect(() => {
     setSongInstruments(null);
-    if (!openId || !bridge?.instruments) return;
+    if (!openId || !bridge?.instruments || !openPlan || !needsInstruments(openPlan)) return;
     let gone = false;
+    const wantViolin = openPlan.parts.includes('violin');
+    const explicit = !!open && explicitPlan(open);
     bridge.instruments(openId).then(async (r) => {
       if (gone) return;
       setSongInstruments(r?.instruments ?? null);
-      // Con violín, su partitura (sale de la pista «otros»).
-      if (r?.instruments?.some((i) => i.id === 'violin')) {
+      // Con violín (y pedido), su partitura (sale de la pista «otros»).
+      if (wantViolin && (explicit || r?.instruments?.some((i) => i.id === 'violin'))) {
         setStemNotes((cur) => ({ ...cur, violin: { status: 'working' } }));
         const res = await fetchStemNotes(bridge, openId, 'violin');
         if (gone) return;
@@ -452,7 +581,8 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
     return () => {
       gone = true;
     };
-  }, [openId, bridge]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openId, bridge, openPlanKey]);
   /** Las pistas ya suenan (aunque la red neuronal o el análisis sigan trabajando). */
   const [playerReady, setPlayerReady] = useState(false);
   // Cuándo suena la voz (de su pista separada): el karaoke no pide cantar donde solo hay música.
@@ -501,13 +631,14 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
     );
   }, [bridge]);
 
-  const open = items.find((m) => m.id === openId) ?? null;
 
   /* ---------- Preparar cada vídeo una vez, en segundo plano, con todo guardado ---------- */
   // Acordes, notas de cada instrumento y letra: lo que falte se calcula una sola vez y queda en
   // disco junto al vídeo. Abrirlo después es inmediato. Se hace de uno en uno y no empieza otro
   // mientras tienes un vídeo abierto (para no quitarle potencia).
   const [prep, setPrep] = useState<Record<string, string>>({});
+  /** Avance de la preparación (85-100 %: el procesado del vídeo llega hasta el 85 %). */
+  const [prepPct, setPrepPct] = useState<Record<string, number>>({});
   const prepDone = useRef(new Set<string>());
   const prepRunning = useRef(false);
   const [prepTick, setPrepTick] = useState(0);
@@ -541,58 +672,65 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   }, []);
   useEffect(() => {
     if (!bridge || openId || prepRunning.current || processingPaused) return;
-    const next = items.find((m) => m.status === 'ready' && !prepDone.current.has(m.id));
+    // Cada vídeo una vez por plan: si le añades cosas («Analizar más cosas»), se prepara lo nuevo.
+    const prepKey = (m: MediaMeta) => `${m.id}|${JSON.stringify(planOf(m))}`;
+    const next = items.find((m) => m.status === 'ready' && !prepDone.current.has(prepKey(m)));
     if (!next) return;
     prepRunning.current = true;
-    prepDone.current.add(next.id);
+    prepDone.current.add(prepKey(next));
     const id = next.id;
-    const say = (msg: string) => setPrep((p) => ({ ...p, [id]: msg }));
+    const nplan = planOf(next);
+    const say = (msg: string, pc?: number) => {
+      setPrep((p) => ({ ...p, [id]: msg }));
+      if (pc !== undefined) setPrepPct((p) => ({ ...p, [id]: Math.max(p[id] ?? 85, Math.round(pc)) }));
+    };
     void (async () => {
       try {
         let result = await savedAnalysis(bridge, id);
         if (!result) {
-          say('Preparando los acordes…');
+          say('Preparando los acordes…', 85);
           const decode = async (s: StemId) => {
             const bytes = await bridge.read(id, s);
             // Sin altavoces: un contexto «fuera de línea» solo para descomprimir.
             return new OfflineAudioContext(1, 1, 44100).decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer).catch(() => undefined);
           };
           result = await analyzeVideo(bridge, id, next.stems, decode, {
-            onProgress: (p) => say(`Preparando los acordes… ${Math.round(p * 100)} %`),
+            onProgress: (p) => say(`Preparando los acordes… ${Math.round(p * 100)} %`, 85 + 6 * p),
             onWorking: (m) => m && say('Escuchando cada instrumento nota a nota…'),
+            plan: nplan,
           });
         }
         if (result) ensureExploreSong(id, next.title, result);
         // Las notas de cada pista: si ya están (y son de esta versión), el disco las da al instante.
-        const stems = (['guitar', 'bass', 'piano', 'vocals', 'other'] as const).filter((s) => next.stems.includes(s));
+        const stems = (['guitar', 'bass', 'piano', 'vocals', 'other'] as const).filter((s) => next.stems.includes(s) && needsNotes(nplan, s));
         const current = { ...(stemNotesCache.get(id) ?? {}) };
-        for (const s of stems) {
+        for (const [k, s] of stems.entries()) {
           if (current[s]?.status === 'done' || current[s]?.status === 'none') continue;
           await untilResumed(say);
-          say(`Preparando las partituras (${STEM_LABEL[s].toLowerCase()})…`);
+          say(`Preparando las partituras (${STEM_LABEL[s].toLowerCase()})…`, 91 + (5 * k) / stems.length);
           const res = await fetchStemNotes(bridge, id, s, true);
           current[s] = res?.notes.length ? { status: 'done', notes: res.notes, lead: res.lead, layers: res.layers } : { status: 'none' };
           stemNotesCache.set(id, { ...current });
         }
         await untilResumed(say);
-        const inst = await bridge.instruments?.(id, true).catch(() => null);
-        if (inst?.instruments?.some((i) => i.id === 'violin') && current.violin?.status !== 'done') {
+        const inst = needsInstruments(nplan) ? await bridge.instruments?.(id, true).catch(() => null) : null;
+        if (nplan.parts.includes('violin') && (explicitPlan(next) || inst?.instruments?.some((i) => i.id === 'violin')) && current.violin?.status !== 'done') {
           await untilResumed(say);
-          say('Preparando la partitura del violín…');
+          say('Preparando la partitura del violín…', 96);
           const res = await fetchStemNotes(bridge, id, 'violin', true);
           current.violin = res?.notes.length ? { status: 'done', notes: res.notes } : { status: 'none' };
           stemNotesCache.set(id, { ...current });
         }
         // La letra (si la canción tiene voz y aún no está).
-        if (bridge.lyrics && next.stems.includes('vocals')) {
+        if (bridge.lyrics && next.stems.includes('vocals') && needsLyrics(nplan)) {
           const l = await bridge.lyrics(id).catch(() => null);
           if (!l) {
             await untilResumed(say);
-            say('Preparando la letra…');
+            say('Preparando la letra…', 97);
             await bridge.lyrics(id, { create: true, background: true }).catch(() => null);
           }
         }
-        say(result ? '✓ Todo preparado' : 'No se pudieron sacar los acordes');
+        say(result ? '✓ Todo preparado' : 'No se pudieron sacar los acordes', 100);
       } catch (e) {
         say(`No se pudo preparar: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
@@ -645,6 +783,8 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
     player.onEnded = () => setPlaying(false);
     player.setRate(1);
     setRateState(1);
+    setSemisState(0);
+    setPitchBusy(false);
     setLoopState(null);
     setPlaying(false);
     setPlayerReady(false);
@@ -678,6 +818,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
             onProgress: (p) => !cancelled && setAnalysisProgress(p),
             onWorking: (m) => !cancelled && setWorking(m),
             onNotes: (n) => !cancelled && setStemNotes(n),
+            plan: planFor(openId),
           });
           if (cancelled) return;
           setAnalysisProgress(null);
@@ -785,6 +926,22 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   };
   /* ---------- Practicar un tramo: más lento (sin cambiar el tono) y en bucle ---------- */
   const [rate, setRateState] = useState(1);
+  /** Tono: semitonos arriba/abajo (toda la canción, sin cambiar el tempo). */
+  const [semis, setSemisState] = useState(0);
+  const [pitchBusy, setPitchBusy] = useState(false);
+  const setSemis = async (n: number) => {
+    const player = playerRef.current;
+    if (!player || pitchBusy) return;
+    setPitchBusy(true);
+    try {
+      await player.setPitch(n);
+      setSemisState(player.semis);
+      const video = videoRef.current;
+      if (video && player.playing) video.currentTime = player.position();
+    } finally {
+      if (playerRef.current === player) setPitchBusy(false);
+    }
+  };
   const [loop, setLoopState] = useState<{ start: number; end: number; label: string } | null>(null);
   const setRate = (r: number) => {
     setRateState(r);
@@ -820,16 +977,43 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
     setPosition(t);
   }, []);
 
-  const addUrl = async () => {
-    if (!bridge) return;
-    setError(null);
-    try {
-      const meta = await bridge.addUrl(url);
+  const canPickFiles = !!bridge?.pickFiles && !!bridge?.addFiles;
+  const hasSource = !!url.trim() || files.length > 0;
+  const canAnalyze = hasSource && planHasAny(plan);
+  const pickFiles = async () => {
+    if (!bridge?.pickFiles) return;
+    const chosen = await bridge.pickFiles().catch(() => [] as string[]);
+    if (chosen.length) {
+      setFiles(chosen);
       setUrl('');
-      openItem(meta.id);
+    }
+  };
+  /** Añade el enlace o los archivos con lo elegido (el botón no se activa sin elegir algo). */
+  const analyzeNew = async () => {
+    if (!bridge || !canAnalyze) return;
+    setError(null);
+    const chosen = normalizePlan(plan);
+    try {
+      if (url.trim()) {
+        const meta = await bridge.addUrl(url, chosen);
+        setUrl('');
+        setPlan(EMPTY_PLAN);
+        openItem(meta.id);
+      } else {
+        await bridge.addFiles!(files, chosen);
+        setFiles([]);
+        setPlan(EMPTY_PLAN);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e));
     }
+  };
+  /** Lo pedido de un vídeo, en corto (en la lista). */
+  const planSummary = (m: MediaMeta) => {
+    if (!m.plan) return '';
+    const p = m.plan;
+    const bits = [p.chords && 'acordes', p.lyrics && !p.karaoke && 'letra', p.karaoke && 'karaoke', ...PARTS.filter((x) => p.parts.includes(x.id)).map((x) => x.label.toLowerCase()), p.videoTab && 'TAB del vídeo'].filter(Boolean);
+    return bits.join(' · ');
   };
 
   const sendProgression = (chords: Chord[], note = '') => {
@@ -882,9 +1066,10 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
     if (!bridge?.stemNotes) return;
     const current = { ...(stemNotesCache.get(id) ?? {}) };
     // La voz va al final: su partitura no hace falta para los acordes.
+    const wanted = planFor(id);
     for (const stem of ['guitar', 'bass', 'piano', 'vocals', 'other'] as const) {
-      // Lo que ya está, o lo que la red no pudo transcribir, no se repite (sería otra espera larga).
-      if (!stems.includes(stem) || current[stem]?.status === 'done' || current[stem]?.status === 'none') continue;
+      // Lo que ya está, o lo que la red no pudo transcribir, no se repite (sería otra espera larga). Lo no pedido, tampoco.
+      if (!stems.includes(stem) || !needsNotes(wanted, stem) || current[stem]?.status === 'done' || current[stem]?.status === 'none') continue;
       current[stem] = { status: 'working' };
       stemNotesCache.set(id, { ...current });
       if (!cancelled()) setStemNotes({ ...current });
@@ -892,6 +1077,33 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
       current[stem] = res?.notes.length ? { status: 'done', notes: res.notes, lead: res.lead, layers: res.layers } : { status: 'none' };
       stemNotesCache.set(id, { ...current });
       if (!cancelled()) setStemNotes({ ...current });
+    }
+  };
+
+  // Le añadiste cosas al vídeo abierto: se piden ya (no esperan a la cola) y se ven en cuanto estén.
+  const planSeen = useRef<string>('');
+  useEffect(() => {
+    if (!openId || !open || open.status !== 'ready' || !analysis) return;
+    const key = `${openId}|${openPlanKey}`;
+    const before = planSeen.current;
+    planSeen.current = key;
+    if (!before.startsWith(`${openId}|`) || before === key) return;
+    let gone = false;
+    void transcribeStems(openId, open.stems, () => gone);
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openId, openPlanKey, !!analysis]);
+
+  /** Añadir análisis al vídeo abierto (se suma a lo que tenía). */
+  const askMore = async (add: Partial<AnalysisPlan>) => {
+    if (!openId || !bridge?.extendPlan) return;
+    try {
+      await bridge.extendPlan(openId, normalizePlan({ ...EMPTY_PLAN, ...add }));
+      setMorePlan(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e));
     }
   };
 
@@ -941,7 +1153,9 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   const chordLine = (() => {
     if (!analysis) return [] as { start: number; end: number; symbol: string }[];
     const map = simpleChords ? simplifyChord : (s: string) => s;
-    return analysis.bars?.length ? barChordSegments(analysis.bars, map) : analysis.segments.map((s) => ({ start: s.start, end: s.end, symbol: map(s.symbol) }));
+    const line = analysis.bars?.length ? barChordSegments(analysis.bars, map) : analysis.segments.map((s) => ({ start: s.start, end: s.end, symbol: map(s.symbol) }));
+    // Con el tono cambiado, los acordes que se ven son los que suenan ahora.
+    return semis ? line.map((x) => ({ ...x, symbol: transposeSymbol(x.symbol, semis) })) : line;
   })();
   const capo = kind === 'guitar' && useCapo ? suggestCapo(chordLine.map((s) => s.symbol)).capo : 0;
   /** Cómo se toca con la cejilla puesta (la forma), o el acorde tal cual sin ella. */
@@ -951,6 +1165,15 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   const currentChord = current ? parseChordSymbol(shapeOf(current.symbol)) : null;
   const vocalNote = analysis?.melody.filter((n) => n.time <= position && position - n.time < 1.2).pop() ?? null;
   const duration = playerRef.current?.duration ?? 0;
+  /** Avance total de un vídeo (0-100): el procesado llega al 85 % y la preparación de la app hace el resto. */
+  const percentOf = (m: MediaMeta): number => {
+    if (m.status === 'pending' || m.status === 'working') return Math.min(85, m.percent ?? 0);
+    if (m.status !== 'ready') return 100;
+    const msg = prep[m.id];
+    if (msg === undefined) return m.percent === 85 ? 85 : 100; // vídeos de antes, ya preparados
+    if (msg.startsWith('✓') || /^No se pudo/.test(msg)) return 100;
+    return Math.min(99, prepPct[m.id] ?? 85);
+  };
 
   return (
     <div className="panel video-panel">
@@ -965,11 +1188,31 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
       {!openId && (
       <>
       <div className="row">
-        <input type="text" placeholder="https://www.youtube.com/watch?v=…" value={url} onChange={(e) => setUrl(e.target.value)} style={{ flex: '1 1 320px' }}
-          onKeyDown={(e) => { if (e.key === 'Enter' && url.trim()) void addUrl(); }} />
-        <button className="btn" onClick={() => void addUrl()} disabled={!url.trim()}>Analizar enlace</button>
-        <button className="btn ghost" onClick={() => void bridge.addFile()}>＋ Archivo de mi PC…</button>
+        <input type="text" placeholder="Pega un enlace: https://www.youtube.com/watch?v=…" value={url} onChange={(e) => { setUrl(e.target.value); if (e.target.value.trim()) setFiles([]); }} style={{ flex: '1 1 320px' }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && canAnalyze) void analyzeNew(); }} />
+        {canPickFiles
+          ? <button className="btn ghost" onClick={() => void pickFiles()}>＋ Archivo de mi PC…</button>
+          : <button className="btn ghost" onClick={() => void bridge.addFile()}>＋ Archivo de mi PC…</button>}
       </div>
+      {files.length > 0 && (
+        <div className="ana-files">
+          {files.map((f) => <span key={f} className="ana-file">{f.split(/[\\/]/).pop()}</span>)}
+          <button className="btn ghost small" onClick={() => setFiles([])} aria-label="Quitar los archivos elegidos">×</button>
+        </div>
+      )}
+      {hasSource && (
+        <div className="card ana-card">
+          <h3>¿Qué quieres analizar?</h3>
+          <p className="muted" style={{ margin: '0 0 8px', fontSize: 13 }}>Elige solo lo que vayas a usar: cuanto menos, antes está. Después puedes añadir más desde el vídeo.</p>
+          <AnalysisOptions value={plan} onChange={setPlan} />
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className="btn" onClick={() => void analyzeNew()} disabled={!canAnalyze}>{files.length > 1 ? `Analizar ${files.length} archivos` : 'Analizar'}</button>
+            {!planHasAny(plan) && <span className="muted">Elige al menos una opción.</span>}
+            <div className="spacer" />
+            <button className="btn ghost small" onClick={() => { setUrl(''); setFiles([]); setPlan(EMPTY_PLAN); }}>Cancelar</button>
+          </div>
+        </div>
+      )}
       {error && <p className="notice-warn">{error}</p>}
 
       {bridge.setPaused && (processingPaused || items.some((m) => m.status === 'pending' || m.status === 'working') || Object.values(prep).some((p) => !p.startsWith('✓') && !/No se pud/.test(p))) && (
@@ -987,14 +1230,40 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
 
       <div className="sheet-library" style={{ marginTop: 12 }}>
         {items.length === 0 && <p className="muted">Todavía no hay vídeos.</p>}
+        {(() => {
+          // Cuánto falta para que esté TODO preparado (todos los vídeos), con una barra.
+          const ps = items.filter((m) => m.status !== 'failed').map(percentOf);
+          if (!ps.length) return null;
+          const total = Math.floor(ps.reduce((a, b) => a + b, 0) / ps.length);
+          if (total >= 100) return null;
+          const left = ps.filter((p) => p < 100).length;
+          return (
+            <div className="video-total-progress">
+              <strong>Preparando todo: {total} %</strong>
+              <span className="ne-progress-bar video-pbar"><span style={{ width: `${total}%` }} /></span>
+              <span className="muted">{left === 1 ? 'falta 1 vídeo' : `faltan ${left} vídeos`}</span>
+            </div>
+          );
+        })()}
         {items.map((m) => (
           <div key={m.id} className={`sheet-item ${m.id === openId ? 'active' : ''} status-${m.status}`}>
             <button className="sheet-item-main" onClick={() => openItem(m.id)} disabled={m.status !== 'ready'} title={m.source}>
               <strong>{m.title}</strong>
               <span className="muted">
-                {m.status === 'working' || m.status === 'pending' ? m.progress || STATUS_TEXT[m.status] : m.status === 'ready' ? (prep[m.id] ?? 'Listo') : STATUS_TEXT[m.status]}
+                {m.status !== 'failed' && percentOf(m) < 100 && (
+                  <>
+                    <b className="video-pct">{percentOf(m)} %</b>{' '}
+                  </>
+                )}
+                {m.status === 'working' || m.status === 'pending' ? m.progress || STATUS_TEXT[m.status] : m.status === 'ready' ? (m.extending && m.progress ? m.progress : prep[m.id] ?? 'Listo') : STATUS_TEXT[m.status]}
                 {m.status === 'failed' && m.error ? ` · ${m.error}` : ''}
               </span>
+              {planSummary(m) && <span className="muted ana-summary">Analizado: {planSummary(m)}</span>}
+              {m.status !== 'failed' && percentOf(m) < 100 && (
+                <span className="ne-progress-bar video-pbar">
+                  <span style={{ width: `${percentOf(m)}%` }} />
+                </span>
+              )}
             </button>
             {m.status === 'failed' && <button className="btn ghost small" onClick={() => void bridge.retry(m.id)}>Reintentar</button>}
             <button className="btn ghost small" onClick={() => void bridge.reveal(m.id)} title="Abrir la carpeta con las pistas">Carpeta</button>
@@ -1010,7 +1279,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
           <button className="btn ghost small" onClick={backToList}>← Mis vídeos</button>
           <span className="explore-nav-title">{open?.title ?? ''}</span>
           <div className="spacer" />
-          {open && open.status !== 'ready' && <span className="muted">{open.status === 'failed' ? `No se pudo: ${open.error ?? ''}` : open.progress || 'Procesando…'}</span>}
+          {open && open.status !== 'ready' && <span className="muted">{open.status === 'failed' ? `No se pudo: ${open.error ?? ''}` : `${percentOf(open)} % · ${open.progress || 'Procesando…'}`}</span>}
           {open?.status === 'failed' && <button className="btn ghost small" onClick={() => void bridge.retry(open.id)}>Reintentar</button>}
         </div>
       )}
@@ -1018,13 +1287,29 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
       {open && open.status === 'ready' && (
         <div className="card video-work" style={{ marginTop: 12 }}>
           <div className="row video-meta">
-            {analysis?.key && <span className="video-badge">Tonalidad <strong>{keyToString(analysis.key)}</strong></span>}
+            {analysis?.key && <span className="video-badge">Tonalidad <strong>{keyToString(shiftKey(analysis.key, semis))}</strong>{semis ? <span className="muted"> (original {keyToString(analysis.key)})</span> : null}</span>}
             {analysis?.bpm && <span className="video-badge"><strong>{analysis.bpm}</strong> BPM</span>}
             {(loading ?? working) && <span className="muted video-line">{loading ?? working}</span>}
             {analysisProgress !== null && <span className="muted video-line">Analizando acordes y tempo… {Math.round(analysisProgress * 100)} %</span>}
             <div className="spacer" />
+            {open.extending && open.progress && <span className="muted video-line">{open.progress}</span>}
             {onOpenExplore && addedToExplore && <button className="btn ghost small" onClick={() => onOpenExplore(`video-${openId}`)} title="La misma canción en Explorar, con su letra, sus partituras y la canción original">Abrir en Explorar</button>}
+            {bridge.extendPlan && openPlan && (
+              <button className={`btn small ${morePlan ? '' : 'ghost'}`} onClick={() => setMorePlan(morePlan ? null : openPlan)} title="Letra, karaoke o partituras que no pediste al añadir el vídeo">Analizar más cosas</button>
+            )}
           </div>
+          {morePlan && openPlan && (
+            <div className="card ana-card">
+              <h3>Analizar más cosas de este vídeo</h3>
+              <AnalysisOptions value={morePlan} onChange={setMorePlan} done={openPlan} />
+              <div className="row" style={{ marginTop: 10 }}>
+                <button className="btn" disabled={!planAdds(openPlan, morePlan)} onClick={() => void askMore(morePlan)}>Analizar lo elegido</button>
+                {!planAdds(openPlan, morePlan) && <span className="muted">Marca algo que aún no esté analizado.</span>}
+                <div className="spacer" />
+                <button className="btn ghost small" onClick={() => setMorePlan(null)}>Cerrar</button>
+              </div>
+            </div>
+          )}
           {error && <p className="notice-warn">{error}</p>}
 
           {/* Qué se ve junto al vídeo: los acordes, la letra con acordes o el karaoke. */}
@@ -1070,12 +1355,18 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
                     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="m9 6 6 6-6 6" /></svg>
                   </button>
                 </div>
-                <LyricsChords lyricsState={lyrics} chords={chordLine} position={position} onSeek={seek} shapeOf={shapeOf} />
+                {lyricsWanted || lyrics.lyrics ? (
+                  <LyricsChords lyricsState={lyrics} chords={chordLine} position={position} onSeek={seek} shapeOf={shapeOf} />
+                ) : (
+                  <NotAsked what="la letra" onAsk={bridge.extendPlan ? () => void askMore({ lyrics: true }) : undefined} />
+                )}
               </div>
             )}
             {view === 'sing' && (
               <div className="video-sing">
-                {stemNotes.vocals?.notes?.length ? (
+                {openPlan && !needsNotes(openPlan, 'vocals') && !stemNotes.vocals?.notes?.length ? (
+                  <NotAsked what="el karaoke" onAsk={bridge.extendPlan ? () => void askMore({ karaoke: true }) : undefined} />
+                ) : stemNotes.vocals?.notes?.length ? (
                   <SingPractice
                     title={open?.title ?? ""}
                     notes={stemNotes.vocals.notes as [number, number, number, number][]}
@@ -1135,9 +1426,15 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path fill="currentColor" d="M4 9h4l5-4v14l-5-4H4z" /></svg>
               <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => setMasterVolume(Number(e.target.value))} aria-label="Volumen general" />
             </span>
+            <span className="video-pitch" title="Tono: sube o baja toda la canción sin cambiar la velocidad (los acordes cambian con ella)">
+              <button className="mini" onClick={() => void setSemis(semis - 1)} disabled={pitchBusy || semis <= -7} aria-label="Bajar medio tono">−</button>
+              <span className="video-pitch-val">{pitchBusy ? 'Cambiando…' : semis === 0 ? 'Tono original' : `Tono ${semis > 0 ? '+' : '−'}${Math.abs(semis)}`}</span>
+              <button className="mini" onClick={() => void setSemis(semis + 1)} disabled={pitchBusy || semis >= 7 || rate / 2 ** ((semis + 1) / 12) < 0.5} aria-label="Subir medio tono">+</button>
+              {semis !== 0 && !pitchBusy && <button className="mini" onClick={() => void setSemis(0)} title="Volver al tono original">↺</button>}
+            </span>
             <select className="video-mini-select" value={rate} onChange={(e) => setRate(Number(e.target.value))} aria-label="Velocidad" title="Velocidad (el tono no cambia)">
               {[1, 0.9, 0.8, 0.75, 0.65, 0.5].map((r) => (
-                <option key={r} value={r}>{r === 1 ? 'Velocidad normal' : `${Math.round(r * 100)} %`}</option>
+                <option key={r} value={r} disabled={r / 2 ** (semis / 12) < 0.5}>{r === 1 ? 'Velocidad normal' : `${Math.round(r * 100)} %`}</option>
               ))}
             </select>
             <select className="video-mini-select" value={loop ? 'on' : ''} onChange={(e) => (e.target.value === '' ? setLoop(null) : e.target.value !== 'on' && loopBars(Number(e.target.value)))} disabled={!analysis?.bars?.length} aria-label="Repetir un tramo" title="Repetir desde el compás que suena ahora">
@@ -1176,7 +1473,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
           </div>
 
           <SectionCardFlat.Provider value={true}>
-          {section === 'instruments' && hq?.available && open?.stems.some((st) => st === 'bass' || st === 'guitar') && (
+          {section === 'instruments' && hq?.available && open?.stems.some((st) => (st === 'bass' || st === 'guitar') && (!openPlan || needsNotes(openPlan, st))) && (
             <div className="hq-bar">
               {hq.state === 'done' ? (
                 <span>Bajo y guitarra en <b>alta calidad</b> (MuScriptor).</span>
@@ -1212,6 +1509,8 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
                   return next;
                 })}
                 songInstruments={songInstruments}
+                plan={openPlan ?? undefined}
+                onAskPart={bridge.extendPlan ? (part: PartId) => void askMore({ parts: [part] }) : undefined}
                 onOpenScore={onOpenScore}
                 onExportDaw={bridge.exportDaw ? (midi, name, pad) => bridge.exportDaw!(open.id, midi, name, pad, analysis.bpm ?? 0) : undefined} />
             ) : (

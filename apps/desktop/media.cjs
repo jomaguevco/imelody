@@ -16,6 +16,43 @@ const STEMS = ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other'];
 const STEM_NAME = { vocals: 'voz', bass: 'bajo', guitar: 'guitarras', piano: 'piano', other: 'otros instrumentos', violin: 'violín', ukulele: 'ukelele' };
 const mediaDir = () => T.documentsDir('Videos');
 
+/* ---------------- Qué se analiza de cada vídeo (meta.plan) ---------------- */
+// 15-nov: al añadir un vídeo se elige qué analizar (acordes, letra, karaoke, partituras de cada instrumento, TAB del
+// vídeo) para no esperar por lo que no se va a usar. Sin plan (vídeos de antes, los que añade Dyli) se hace todo.
+// La misma lógica está en apps/studio/src/analysisPlan.ts: si cambia aquí, cambiar allí.
+const PART_IDS = ['guitar', 'bass', 'piano', 'drums', 'ukulele', 'violin', 'vocals', 'other'];
+const FULL_PLAN = { chords: true, lyrics: true, karaoke: true, parts: PART_IDS, videoTab: true };
+/** El plan que llega de la app, limpio y con lo que arrastra cada opción; null si no se eligió nada. */
+function sanitizePlan(p) {
+  if (!p || typeof p !== 'object') return null;
+  const parts = PART_IDS.filter((id) => Array.isArray(p.parts) && p.parts.includes(id));
+  const karaoke = !!p.karaoke;
+  const lyrics = !!p.lyrics || karaoke;
+  const videoTab = !!p.videoTab;
+  const chords = !!p.chords || lyrics || parts.length > 0 || videoTab;
+  return chords ? { chords, lyrics, karaoke, parts, videoTab } : null;
+}
+const planOf = (meta) => meta?.plan ?? FULL_PLAN;
+const needsNotes = (plan, stem) => (stem === 'vocals' ? plan.karaoke || plan.parts.includes('vocals') : plan.parts.includes(stem));
+const needsLyrics = (plan) => plan.lyrics || plan.karaoke;
+const needsInstruments = (plan) => plan.parts.length > 0 || plan.videoTab;
+function mergePlans(a, b) {
+  return sanitizePlan({
+    chords: a.chords || b.chords,
+    lyrics: a.lyrics || b.lyrics,
+    karaoke: a.karaoke || b.karaoke,
+    parts: [...new Set([...a.parts, ...b.parts])],
+    videoTab: a.videoTab || b.videoTab,
+  });
+}
+/** Un plan pedido por la app: si llega, tiene que elegir algo. Sin plan (Dyli, la tablet) es «todo». */
+function requestedPlan(p) {
+  if (p === undefined || p === null) return null;
+  const plan = sanitizePlan(p);
+  if (!plan) throw new Error('Elige qué quieres analizar.');
+  return plan;
+}
+
 /* ---------------- Descargas: yt-dlp propio y al día ---------------- */
 
 /** YouTube cambia a menudo: un yt-dlp con meses deja de poder descargar (error 403). */
@@ -83,7 +120,7 @@ function saveMeta(meta) {
   T.broadcast('media:changed', meta);
 }
 
-function create(title, source, kind) {
+function create(title, source, kind, plan = null) {
   const dir = T.uniqueDir(mediaDir(), title);
   const meta = {
     id: path.basename(dir),
@@ -96,6 +133,7 @@ function create(title, source, kind) {
     stems: [],
     error: null,
     added: new Date().toISOString(),
+    ...(plan ? { plan } : {}),
   };
   saveMeta(meta);
   enqueue(meta.id);
@@ -159,11 +197,27 @@ async function processEntry(id) {
     meta = { ...meta, ...patch };
     saveMeta(meta);
   };
+  /* Avance total (14-nov: «un porcentaje de avance… para que esté todo preparado»). El procesado de aquí llega al
+     85 %; el 15 % restante es la preparación que hace la app al abrir la canción (acordes, partituras, letra:
+     VideoPanel). La descarga es el primer 15 % (si es un enlace); `f` va de 0 a 1 en el resto. */
+  const D = meta.kind === 'url' ? 15 : 0;
+  const pct = (f) => Math.round(Math.min(85, D + (85 - D) * Math.max(0, Math.min(1, f))));
+  const plan = planOf(meta);
+  /** Lo eligió el usuario: el violín y el ukelele se sacan aunque el reconocedor no los oiga. */
+  const explicit = !!meta.plan;
+  // Ya separado (se añaden cosas a un vídeo que ya estaba, o se reintenta): no se descarga ni se separa otra vez.
+  const separated = Array.isArray(meta.stems) && meta.stems.length > 0 && fs.existsSync(path.join(dir, 'mix.mp3')) && meta.stems.every((s) => fs.existsSync(path.join(dir, `${s}.mp3`)));
+  /** Añadir análisis a un vídeo listo: sigue abierto y usable; solo cambia el texto de lo que se hace. */
+  const extending = separated && meta.status === 'ready';
+  const step = (progress, f) => update(extending ? { progress, extending: true } : { status: 'working', progress, percent: pct(f) });
+  let stems = separated ? meta.stems : [];
 
   // 1. Origen: descargar del enlace o usar tu archivo.
   let input = meta.source;
-  if (meta.kind === 'url') {
-    update({ status: 'working', progress: 'Preparando la descarga…', error: null });
+  if (separated) {
+    /* ya está todo en la carpeta */
+  } else if (meta.kind === 'url') {
+    update({ status: 'working', progress: 'Preparando la descarga…', error: null, percent: 0 });
     try {
       await updateYtdlp();
     } catch {
@@ -178,7 +232,7 @@ async function processEntry(id) {
           timeoutMs: 30 * 60 * 1000,
           onLine: (l) => {
             const m = /\[download\]\s+([\d.]+)%/.exec(l);
-            if (m) update({ progress: `Descargando… ${Math.round(Number(m[1]))} %` });
+            if (m) update({ progress: `Descargando… ${Math.round(Number(m[1]))} %`, percent: Math.round((Number(m[1]) / 100) * D) });
           },
         },
       );
@@ -203,8 +257,9 @@ async function processEntry(id) {
     update({ video: input });
   }
 
+  if (!separated) {
   // 2. Audio de la mezcla.
-  update({ status: 'working', progress: 'Extrayendo el audio…' });
+  update({ status: 'working', progress: 'Extrayendo el audio…', percent: pct(0) });
   const wav = path.join(dir, 'mix.wav');
   await T.runTool(ffmpeg, ['-y', '-i', input, '-vn', '-ac', '2', '-ar', '44100', wav], { ...BG, timeoutMs: 20 * 60 * 1000 });
   await T.runTool(ffmpeg, ['-y', '-i', wav, '-codec:a', 'libmp3lame', '-b:a', '192k', path.join(dir, 'mix.mp3')], BG);
@@ -218,10 +273,10 @@ async function processEntry(id) {
       timeoutMs: 60 * 60 * 1000,
       onLine: (l) => {
         const m = /(\d+)%\|/.exec(l);
-        if (m) update({ progress: `Separando instrumentos… ${m[1]} %` });
+        if (m) update({ progress: `Separando instrumentos… ${m[1]} %`, percent: pct(0.04 + 0.46 * (Number(m[1]) / 100)) });
       },
     });
-  update({ progress: 'Separando instrumentos…' });
+  update({ progress: 'Separando instrumentos…', percent: pct(0.04) });
   try {
     await separate('cuda');
   } catch {
@@ -229,36 +284,42 @@ async function processEntry(id) {
     await separate('cpu');
   }
   const stemDir = path.join(sepDir, 'htdemucs_6s', 'mix');
-  const stems = [];
-  for (const s of STEMS) {
+  for (const [k, s] of STEMS.entries()) {
     const src = path.join(stemDir, `${s}.wav`);
     if (!fs.existsSync(src)) continue;
-    update({ progress: `Preparando pistas… (${s})` });
+    update({ progress: `Preparando pistas… (${s})`, percent: pct(0.5 + (0.03 * k) / STEMS.length) });
     await T.runTool(ffmpeg, ['-y', '-i', src, '-codec:a', 'libmp3lame', '-b:a', '192k', path.join(dir, `${s}.mp3`)], BG);
     stems.push(s);
   }
   fs.rmSync(sepDir, { recursive: true, force: true });
   fs.rmSync(wav, { force: true });
-  // Todo de una vez: las notas de cada instrumento (la guitarra, separada en solista y acompañamiento).
-  for (const s of NOTE_STEMS.filter((x) => stems.includes(x))) {
-    update({ progress: `Transcribiendo nota a nota… (${STEM_NAME[s] ?? s})` });
+  }
+  // Solo lo elegido: las notas de cada instrumento pedido (la guitarra, separada en solista y acompañamiento).
+  const noteStems = NOTE_STEMS.filter((x) => stems.includes(x) && needsNotes(plan, x));
+  for (const [k, s] of noteStems.entries()) {
+    step(`Transcribiendo nota a nota… (${STEM_NAME[s] ?? s})`, 0.53 + (0.27 * k) / Math.max(1, noteStems.length));
     await stemNotesJob(id, s, true).catch(() => null);
   }
-  update({ progress: 'Reconociendo los instrumentos de la canción…' });
-  const inst = await instrumentsJob(id, true).catch(() => null);
-  if (inst?.instruments?.some((i) => i.id === 'violin')) {
-    update({ progress: 'Sacando la partitura del violín…' });
-    await stemNotesJob(id, 'violin', true).catch(() => null);
+  if (needsInstruments(plan)) {
+    step('Reconociendo los instrumentos de la canción…', 0.8);
+    const inst = await instrumentsJob(id, true).catch(() => null);
+    const heard = (iid) => !!inst?.instruments?.some((i) => i.id === iid);
+    if (plan.parts.includes('violin') && (explicit || heard('violin'))) {
+      step('Sacando la partitura del violín…', 0.86);
+      await stemNotesJob(id, 'violin', true).catch(() => null);
+    }
+    if (plan.parts.includes('ukulele') && (explicit || heard('ukelele'))) {
+      step('Transcribiendo el ukelele…', 0.88);
+      await stemNotesJob(id, 'ukulele', true).catch(() => null);
+    }
   }
-  if (inst?.instruments?.some((i) => i.id === 'ukelele')) {
-    update({ progress: 'Transcribiendo el ukelele…' });
-    await stemNotesJob(id, 'ukulele', true).catch(() => null);
+  if (plan.videoTab) {
+    step('Buscando una tablatura en la imagen del vídeo…', 0.9);
+    await videoTabJob(id, true).catch(() => null);
   }
-  update({ progress: 'Buscando una tablatura en la imagen del vídeo…' });
-  await videoTabJob(id, true).catch(() => null);
-  update({ status: 'ready', progress: '', stems });
+  update(extending ? { progress: '', extending: false } : { status: 'ready', progress: '', stems, percent: 85 });
   // La letra, sola (la canción ya se puede abrir mientras se saca).
-  if (stems.includes('vocals')) await lyricsJob(id, { background: true }).catch(() => {});
+  if (needsLyrics(plan) && stems.includes('vocals')) await lyricsJob(id, { background: true }).catch(() => {});
 }
 
 /* ---------------- Notas de cada pista (Basic Pitch) ---------------- */
@@ -586,6 +647,33 @@ function registerMedia() {
     if (r.canceled) return [];
     return r.filePaths.map((f) => create(path.basename(f, path.extname(f)), f, 'file'));
   });
+  // Elegir primero el archivo y después qué analizar (el botón «Analizar» de la app).
+  ipcMain.handle('media:pick-files', async () => {
+    const r = await dialog.showOpenDialog({
+      title: 'Elegir vídeo o audio',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Vídeo y audio', extensions: MEDIA_EXTENSIONS.map((e) => e.slice(1)) }],
+    });
+    return r.canceled ? [] : r.filePaths;
+  });
+  ipcMain.handle('media:add-files', (_e, paths, plan) => {
+    const chosen = requestedPlan(plan);
+    const files = (Array.isArray(paths) ? paths : []).map(String).filter((f) => path.isAbsolute(f) && MEDIA_EXTENSIONS.includes(path.extname(f).toLowerCase()) && fs.existsSync(f));
+    if (!files.length) throw new Error('No se encuentra el archivo.');
+    return files.map((f) => create(path.basename(f, path.extname(f)), f, 'file', chosen));
+  });
+  // Añadir análisis a un vídeo que ya estaba (p. ej. el karaoke después de haber pedido solo acordes).
+  ipcMain.handle('media:extend-plan', (_e, id, plan) => {
+    const dir = entryDir(String(id));
+    const meta = T.readJson(path.join(dir, 'meta.json'), null);
+    if (!meta) throw new Error('Vídeo no encontrado.');
+    const add = requestedPlan(plan);
+    if (!add) return meta;
+    const next = { ...meta, plan: mergePlans(planOf(meta), add) };
+    saveMeta(next);
+    enqueue(next.id);
+    return next;
+  });
   ipcMain.handle('media:add-recording', (_e, bytes, title) => {
     if (!(bytes instanceof Uint8Array) || bytes.length < 1000 || bytes.length > 300 * 1024 * 1024) throw new Error('Grabación no válida.');
     const dir = path.join(app.getPath('userData'), 'dyli-captures');
@@ -595,8 +683,9 @@ function registerMedia() {
     const name = String(title || 'Canción del PC').replace(/[\\/:*?"<>|]/g, ' ').slice(0, 80).trim() || 'Canción del PC';
     return create(name, file, 'file');
   });
-  ipcMain.handle('media:add-url', async (_e, url) => {
+  ipcMain.handle('media:add-url', async (_e, url, plan) => {
     const text = String(url ?? '').trim();
+    const chosen = requestedPlan(plan);
     if (!/^https?:\/\/\S+$/i.test(text)) throw new Error('Pega un enlace que empiece por http.');
     let title = 'Vídeo';
     try {
@@ -604,7 +693,7 @@ function registerMedia() {
     } catch {
       /* sin título: se usa el genérico */
     }
-    return create(title, text, 'url');
+    return create(title, text, 'url', chosen);
   });
   ipcMain.handle('media:read', (_e, id, stem) => {
     const name = stem === 'mix' ? 'mix' : STEMS.includes(stem) ? stem : null;
@@ -756,7 +845,7 @@ function registerMedia() {
   ipcMain.handle('media:set-paused', (_e, paused) => setPaused(!!paused));
   // Retomar lo que quedó a medias (si lo dejaste en pausa, sigue en pausa).
   if (T.readJson(pauseFile(), null)?.paused) void T.pauseGroup('songs');
-  for (const e of listEntries()) if (e.status === 'pending' || e.status === 'working') enqueue(e.id);
+  for (const e of listEntries()) if (e.status === 'pending' || e.status === 'working' || e.extending) enqueue(e.id);
 }
 
 module.exports = { registerMedia };

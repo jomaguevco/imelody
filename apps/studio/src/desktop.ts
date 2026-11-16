@@ -81,10 +81,16 @@ export interface MediaMeta {
   video: string | null;
   status: 'pending' | 'working' | 'ready' | 'failed';
   progress: string;
+  /** Avance total del procesado (0-85; el resto lo pone la preparación de la app). */
+  percent?: number;
   stems: StemId[];
   error: string | null;
   added: string;
   deleted?: boolean;
+  /** Qué se pidió analizar (sin plan: todo, como los vídeos de antes). */
+  plan?: import('./analysisPlan').AnalysisPlan;
+  /** Se están analizando cosas añadidas después (el vídeo sigue abierto y usable). */
+  extending?: boolean;
 }
 
 /** Lo guardado de la letra oficial de un vídeo (lyrics-official.json). `match` es null si no se encontró. */
@@ -103,7 +109,12 @@ export interface OfficialLyricsRecord {
 interface MediaBridge {
   list(): Promise<MediaMeta[]>;
   addFile(): Promise<MediaMeta[]>;
-  addUrl(url: string): Promise<MediaMeta>;
+  /** Elegir archivos (solo las rutas): después se eligen las opciones y se añaden con addFiles. */
+  pickFiles?(): Promise<string[]>;
+  addFiles?(paths: string[], plan: import('./analysisPlan').AnalysisPlan): Promise<MediaMeta[]>;
+  addUrl(url: string, plan?: import('./analysisPlan').AnalysisPlan): Promise<MediaMeta>;
+  /** Analizar más cosas de un vídeo que ya estaba (se suman a las que tenía). */
+  extendPlan?(id: string, plan: import('./analysisPlan').AnalysisPlan): Promise<MediaMeta>;
   read(id: string, stem: StemId | 'mix'): Promise<Uint8Array>;
   videoUrl(id: string): Promise<string | null>;
   /** Notas de guitarra, bajo o piano transcritas con Basic Pitch ([inicio, fin, midi, intensidad]), o null si no se puede. */

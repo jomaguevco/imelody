@@ -100,7 +100,8 @@ function candidatesFor(event: TabEvent, tuning: Tuning, capo: number, maxFret: n
   const places = notes.map((m) => {
     const all = placesFor(m, tuning, capo, maxFret);
     if (!event.exact) return all;
-    const fixed = all.filter((p) => (event.hint ?? []).some((h) => h.midi === m && h.string === p.string));
+    // Una cuerda impuesta (la TAB del vídeo) se respeta aunque pase del traste 15: hasta el último del mástil.
+    const fixed = placesFor(m, tuning, capo, tuning.frets - capo).filter((p) => (event.hint ?? []).some((h) => h.midi === m && h.string === p.string));
     return fixed.length ? fixed : all;
   });
   const hint = new Set((event.hint ?? []).map((h) => `${h.string}:${h.midi}`));

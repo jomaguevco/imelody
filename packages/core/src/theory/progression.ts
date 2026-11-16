@@ -28,6 +28,8 @@ export interface ProgressionTemplate {
   /** Modo recomendado. */
   mode: 'major' | 'minor' | 'any';
   description?: string;
+  /** Canciones conocidas que la usan (o la usan en una parte, p. ej. el estribillo). */
+  songs?: string[];
 }
 
 /** Catálogo de progresiones populares y clásicas. */
@@ -104,6 +106,94 @@ export const PROGRESSION_TEMPLATES: ProgressionTemplate[] = [
   { id: 'picardy', name: 'Tercera de Picardía (i–iv–V7–I)', romans: ['i', 'iv', 'V7', 'I'], genres: ['clásica'], moods: ['epic', 'happy'], mode: 'minor', description: 'Toda en menor… y el último acorde en mayor: luz al final.' },
   { id: 'pachelbel-minor', name: 'Romanesca menor (i–v–bVI–bIII–iv–i–iv–V)', romans: ['i', 'v', 'bVI', 'bIII', 'iv', 'i', 'iv', 'V'], genres: ['clásica', 'balada'], moods: ['sad', 'epic'], mode: 'minor' },
 ];
+
+/**
+ * Canciones de ejemplo de cada progresión (14-nov: «que las progresiones vengan con canciones de ejemplo que se
+ * usen»), con el tono en que suenan grabadas tras « @» (15-nov: «cuando cambio de tonalidad también debería cambiar
+ * la canción»): la app muestra primero las que suenan en TU tono. El tono va en el modo de la plantilla (las de
+ * vi–IV–I–V, en su mayor; las de i–bVI–bIII–bVII, en su menor). Sin « @», ejemplos generales (sin tono).
+ */
+const EXAMPLE_SONGS: Record<string, string[]> = {
+  'pop-axis': ['Let It Be – The Beatles @C', 'No Woman, No Cry – Bob Marley @C', 'With or Without You – U2 @D', 'Love Story – Taylor Swift @D', "Don't Stop Believin' – Journey @E", 'Hey, Soul Sister – Train @E', 'Someone Like You – Adele @A', "I'm Yours – Jason Mraz @B", "You're Beautiful – James Blunt @Eb", 'Demons – Imagine Dragons @Eb', 'Photograph – Ed Sheeran @E', 'When I Come Around – Green Day @F#'],
+  'pop-axis-2': ['Save Tonight – Eagle-Eye Cherry @C', 'Despacito – Luis Fonsi @D', 'Wake Me Up – Avicii @D', 'Apologize – OneRepublic @Eb', 'Zombie – The Cranberries @G', 'Numb – Linkin Park @A', 'Poker Face – Lady Gaga @B', 'Otherside – Red Hot Chili Peppers @C', 'Cheap Thrills – Sia @A', 'Faded – Alan Walker @F#'],
+  fifties: ['Unchained Melody – The Righteous Brothers @C', 'Last Kiss – Pearl Jam @G', 'Stand by Me – Ben E. King @A', 'Every Breath You Take – The Police @Ab', 'Perfect – Ed Sheeran @Ab', 'Octopus’s Garden – The Beatles @E', 'All I Have to Do Is Dream – The Everly Brothers @E', 'I Will Always Love You – Whitney Houston @A'],
+  canon: ['Canon en Re – Pachelbel @D', 'Basket Case – Green Day @Eb', 'Memories – Maroon 5 @B'],
+  'jazz-251': ['Satin Doll – Duke Ellington @C', 'All the Things You Are @Ab', 'Autumn Leaves (parte en mayor) @Bb'],
+  'blues-12': ['Hound Dog – Elvis Presley @C', 'Rock Around the Clock – Bill Haley @A', 'Sweet Home Chicago – Robert Johnson @E', 'Johnny B. Goode – Chuck Berry @Bb', 'Pride and Joy – Stevie Ray Vaughan @Eb', 'Tush – ZZ Top @G', 'Crossroads – Cream @A'],
+  andalusian: ['Hit the Road Jack – Ray Charles @Am', 'Smooth – Santana @Am', 'Walk, Don\'t Run – The Ventures @Am', 'Malagueña flamenca @Am', 'Sultans of Swing – Dire Straits @Dm', 'Runaway – Del Shannon @Bbm', 'Bamboleo – Gipsy Kings @Bm', 'Stray Cat Strut – Stray Cats @Cm'],
+  'minor-pop': ['Save Tonight – Eagle-Eye Cherry @Am', 'Despacito – Luis Fonsi @Bm', 'Wake Me Up – Avicii @Bm', 'Apologize – OneRepublic @Cm', 'Zombie – The Cranberries @Em', 'Numb – Linkin Park @F#m', 'Otherside – Red Hot Chili Peppers @Am', 'Cheap Thrills – Sia @F#m', 'Faded – Alan Walker @D#m', 'Poker Face – Lady Gaga @G#m'],
+  'sad-ballad': ['Save Tonight – Eagle-Eye Cherry @C', 'Despacito – Luis Fonsi @D', 'Apologize – OneRepublic @Eb', 'Zombie – The Cranberries @G', 'Numb – Linkin Park @A', 'Otherside – Red Hot Chili Peppers @C', 'Cheap Thrills – Sia @A', 'Faded – Alan Walker @F#', 'Poker Face – Lady Gaga @B'],
+  'epic-minor': ['In the Air Tonight – Phil Collins @Dm', 'All Along the Watchtower – Jimi Hendrix @C#m'],
+  dreamy: ['Just the Way You Are – Billy Joel @D', 'Baladas de R&B y lo-fi'],
+  'tense-dim': ['Take the A Train – Duke Ellington @C', 'Eight Days a Week – The Beatles @D'],
+  'jazz-turnaround': ['Heart and Soul – Hoagy Carmichael @C', 'I Got Rhythm – George Gershwin @Bb'],
+  'pop-punk': ["Don't Stop Believin' – Journey @E", 'Hey, Soul Sister – Train @E', "I'm Yours – Jason Mraz @B", 'With or Without You – U2 @D'],
+  'plagal-rock': ['La Bamba – Ritchie Valens @C', 'Twist and Shout – The Beatles @D', 'Bad Moon Rising – Creedence @D', 'Louie Louie – The Kingsmen @A', 'Wild Thing – The Troggs @A', 'Free Fallin’ – Tom Petty @F', 'Brown Eyed Girl – Van Morrison @G', 'You Shook Me All Night Long – AC/DC @G'],
+  'mixolydian-rock': ["Sweet Child O' Mine – Guns N' Roses @D", 'Sweet Home Alabama – Lynyrd Skynyrd @D', 'Gloria – Them @E', 'Sympathy for the Devil – The Rolling Stones @E', 'Hey Jude (final) – The Beatles @F', 'Takin’ Care of Business – Bachman-Turner Overdrive @C', 'Fortunate Son – Creedence @G'],
+  'epic-cadence': ['Super Mario Bros. (fin de nivel) @C', 'Bandas sonoras de videojuegos'],
+  creep: ['Creep – Radiohead @G'],
+  'heart-and-soul': ['Heart and Soul – Hoagy Carmichael @C'],
+  'stand-by-me': ['Unchained Melody – The Righteous Brothers @C', 'Stand by Me – Ben E. King @A', 'Octopus’s Garden – The Beatles @E', 'Last Kiss – Pearl Jam @G', 'Every Breath You Take – The Police @Ab'],
+  'ascending-pop': ['Estribillos de pop y K-pop que suben hasta el vi'],
+  'grunge-minor': ['Eye of the Tiger – Survivor @Cm'],
+  'aeolian-vamp': ['Stairway to Heaven (final) – Led Zeppelin @Am', 'In the Air Tonight – Phil Collins @Dm', 'All Along the Watchtower – Jimi Hendrix @C#m'],
+  emotional: ['Baladas pop de los 2000', 'Estribillos de power ballad'],
+  lament: ['Stairway to Heaven (intro) – Led Zeppelin @Am', "Dido's Lament – Purcell @Gm"],
+  'line-cliche': ['Stairway to Heaven (intro) – Led Zeppelin @Am', 'My Funny Valentine @Cm', 'Michelle – The Beatles @Fm'],
+  'circle-down': ['Fly Me to the Moon – Frank Sinatra @C'],
+  'full-circle': ['Fly Me to the Moon – Frank Sinatra @C', 'Autumn Leaves @Bb'],
+  'minor-circle': ['Fly Me to the Moon – Frank Sinatra @Am', 'I Will Survive – Gloria Gaynor @Am', 'Autumn Leaves @Gm'],
+  'jazz-251-minor': ['Manhã de Carnaval (Black Orpheus) @Am', 'Blue Bossa – Kenny Dorham @Cm', 'Autumn Leaves @Gm'],
+  'rhythm-changes': ['I Got Rhythm – George Gershwin @Bb', 'Oleo – Sonny Rollins @Bb', 'Anthropology – Charlie Parker @Bb'],
+  backdoor: ['In My Life – The Beatles @A'],
+  'neo-soul': ["Neo-soul de D'Angelo y Erykah Badu", 'Lo-fi hip hop'],
+  marunouchi: ['Just the Two of Us – Bill Withers @Ab', 'City pop japonés'],
+  lofi: ['Lo-fi hip hop para estudiar', 'Nujabes'],
+  gospel: ['Let It Be (final) – The Beatles @C', 'Lean on Me – Bill Withers @C'],
+  'minor-blues': ['The Thrill Is Gone – B.B. King @Bm', 'Mr. P.C. – John Coltrane @Cm', 'Equinox – John Coltrane @C#m'],
+  'gypsy-swing': ['Minor Swing – Django Reinhardt @Am', 'Les yeux noirs (Dark Eyes) @Dm'],
+  'quick-four': ['Sweet Home Chicago – Robert Johnson @E'],
+  reggaeton: ['Despacito – Luis Fonsi @Bm', 'Zombie – The Cranberries @Em', 'Muchos éxitos del reggaetón', 'Cheap Thrills – Sia @F#m', 'Faded – Alan Walker @D#m', 'Save Tonight – Eagle-Eye Cherry @Am', 'Numb – Linkin Park @F#m'],
+  bolero: ['Bésame mucho – Consuelo Velázquez @Dm'],
+  'bolero-major': ['Contigo aprendí – Armando Manzanero'],
+  cumbia: ['La pollera colorá', 'Cumbias clásicas de dos acordes'],
+  salsa: ['La Bamba – Ritchie Valens @C', 'Montunos de salsa'],
+  'son-minor': ['La cumparsita (tango)', 'El choclo (tango)'],
+  phrygian: ['Misirlou – Dick Dale @Em'],
+  bossa: ['Take the A Train – Duke Ellington @C', 'Garota de Ipanema – Tom Jobim @F'],
+  'royal-road': ['Estribillos de openings de anime', 'J-pop y Vocaloid'],
+  komuro: ['Openings de anime de los 90', 'J-pop de Tetsuya Komuro'],
+  'anime-climb': ['Openings de anime', 'Estribillos de J-pop'],
+  'vgm-minor': ['Hit the Road Jack – Ray Charles @Am', 'Temas de batalla de videojuegos'],
+  'mario-cadence': ['Super Mario Bros. (fin de nivel) @C', 'Fanfarrias de videojuegos'],
+  'dorian-vamp': ['Oye cómo va – Santana @Am', 'Moondance – Van Morrison @Am', 'Evil Ways – Santana @Gm'],
+  lydian: ['Temas de vuelo y fantasía en el cine'],
+  hero: ['Temas heroicos de cine', 'Bandas sonoras de aventuras'],
+  'chromatic-mediant': ['Bandas sonoras de cine (Hans Zimmer, John Williams)'],
+  horror: ['Música de suspense y terror'],
+  picardy: ['Corales de Bach en menor'],
+  'pachelbel-minor': ['Romanesca renacentista', 'Baladas en menor'],
+};
+for (const t of PROGRESSION_TEMPLATES) if (EXAMPLE_SONGS[t.id]) t.songs = EXAMPLE_SONGS[t.id];
+
+/** Las progresiones de estudio del cancionero (id) y su plantilla (para sus canciones de ejemplo). */
+export const PRACTICE_TEMPLATE: Record<string, string> = {
+  odo: 'royal-road',
+  komuro: 'komuro',
+  marusa: 'marunouchi',
+  'ii-v-i': 'jazz-251',
+  'minor-blues': 'minor-blues',
+  'rhythm-changes': 'rhythm-changes',
+  'circle-1625': 'heart-and-soul',
+  'mixolydian-rock': 'mixolydian-rock',
+  'epic-cadence': 'epic-cadence',
+  'gypsy-minor': 'gypsy-swing',
+  'blues-a': 'blues-12',
+  'pop-4': 'pop-axis',
+  doowop: 'fifties',
+  andaluza: 'andalusian',
+};
+
 
 export interface Progression {
   key: Key;

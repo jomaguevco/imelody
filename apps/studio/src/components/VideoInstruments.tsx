@@ -42,6 +42,7 @@ import { PianoFall } from './PianoFall';
 import { ARRANGE_LABEL, ArrangeView, type ArrangeSources } from './ArrangeView';
 import type { ArrangeTarget, TimedNote4 } from '@imelody/core';
 import { desktop } from '../desktop';
+import { type AnalysisPlan, type PartId, needsNotes } from '../analysisPlan';
 
 export type StemNoteState = {
   status: 'working' | 'done' | 'none';
@@ -104,7 +105,12 @@ export function VideoInstruments({
   songInstruments,
   songId,
   onOpenScore,
+  plan,
+  onAskPart,
 }: {
+  /** Qué se pidió analizar (sin plan: todo). Lo no pedido sale como pestaña para pedirlo. */
+  plan?: AnalysisPlan;
+  onAskPart?: (part: PartId) => void;
   /** Carpeta de la canción (para guardar las notas corregidas a mano). */
   songId?: string;
   /** Abre en Partituras una partitura guardada desde aquí. */
@@ -133,7 +139,29 @@ export function VideoInstruments({
   onExportDaw?: (midi: Uint8Array, name: string, padSeconds: number) => Promise<string>;
 }) {
   const [exporting, setExporting] = useState<string | null>(null);
-  const bars = analysis.bars;
+  /**
+   * Los compases, con los de entrada (anacrusa) que falten delante (15-nov, Reminiscence: el primer compás detectado
+   * empieza en 5,56 s y el ukelele ya toca desde 4,4 s; esas notas caían todas en el primer golpe y se perdían en la
+   * TAB y en la partitura). Se añaden compases de la misma duración que el primero hasta cubrir la primera nota.
+   */
+  const bars = useMemo(() => {
+    const b = analysis.bars;
+    if (!b.length) return b;
+    const firstOf = (ns?: number[][] | null) => (ns?.length ? Math.min(...ns.map((n) => n[0]!)) : Infinity);
+    const earliest = Math.min(
+      firstOf(notes.guitar?.notes),
+      firstOf(notes.bass?.notes),
+      firstOf(notes.piano?.notes),
+      firstOf(notes.other?.notes),
+      firstOf(notes.vocals?.notes),
+      ...analysis.melody.slice(0, 1).map((m) => m.time),
+    );
+    const len = b[0]!.end - b[0]!.start;
+    if (!Number.isFinite(earliest) || len <= 0 || earliest > b[0]!.start - 0.15) return b;
+    const k = Math.min(4, Math.ceil((b[0]!.start - earliest - 0.05) / len));
+    const pre = Array.from({ length: k }, (_, i) => ({ ...b[0]!, start: b[0]!.start - (k - i) * len, end: b[0]!.start - (k - i - 1) * len, bar: '' }));
+    return [...pre, ...b];
+  }, [analysis.bars, analysis.melody, notes.guitar, notes.bass, notes.piano, notes.other, notes.vocals]);
   const hasViolin = !!songInstruments?.some((i) => i.id === 'violin');
   /** Pestaña elegida: un instrumento de la grabación (InstTab) o un arreglo («arr:guitar»…). */
   const [tabChoice, setTab] = useState<string>('');
@@ -374,17 +402,21 @@ export function VideoInstruments({
   useEffect(() => {
     const media = desktop()?.media;
     setVideoTab(null);
-    if (!songId || !media?.videoTab) return;
+    // La TAB de la imagen solo si se pidió (leerla tarda).
+    if (!songId || !media?.videoTab || (plan && !plan.videoTab)) return;
     let alive = true;
     media.videoTab(songId).then((v) => alive && setVideoTab(v)).catch(() => {});
     return () => {
       alive = false;
     };
-  }, [songId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [songId, plan?.videoTab]);
+  /** El ukelele de oído: si se pidió (o la guitarra, que en un vídeo de ukelele toca lo mismo, o la TAB del vídeo). */
+  const ukeWanted = !plan || plan.parts.includes('ukulele') || plan.parts.includes('guitar') || plan.videoTab;
   useEffect(() => {
     const media = desktop()?.media;
     setUkeNotes(undefined);
-    if (!songId || !media?.stemNotes || !(hasUke || videoTab?.instrument === 'ukulele')) return;
+    if (!songId || !media?.stemNotes || !ukeWanted || !(hasUke || videoTab?.instrument === 'ukulele')) return;
     let alive = true;
     setUkeNotes({ status: 'working' });
     media
@@ -394,7 +426,7 @@ export function VideoInstruments({
     return () => {
       alive = false;
     };
-  }, [songId, hasUke, videoTab?.instrument]);
+  }, [songId, hasUke, videoTab?.instrument, ukeWanted]);
   const videoTabOk = !!videoTab?.found && !!videoTab.notes?.length;
   const videoEvents = useMemo(() => (videoTabOk ? videoTabEvents(videoTab!, bars, bpb) : []), [videoTab, videoTabOk, bars, bpb]);
   const ukeEvents = useMemo(
@@ -412,13 +444,66 @@ export function VideoInstruments({
     });
   }, [videoTab, videoTabOk]);
 
+  /*
+   * ---------- Guitarra desde el ukelele ----------
+   * 15-nov («mira la de ukulele, compárala a la de la guitarra, haz bien la transformación»): en un cover de ukelele
+   * Demucs mete el ukelele en la pista «guitarra» y la red de guitarra lo transcribía mal (Reminiscence: 36 % de
+   * acierto contra la TAB del vídeo, con notas graves que no existen). Si lo que suena es un ukelele (la TAB del vídeo
+   * es de ukelele, o el reconocedor lo oye en casi toda la canción), la guitarra toca LAS MISMAS NOTAS que el ukelele
+   * (la TAB del vídeo si la hay; si no, lo que oye la red de ukelele), colocadas en el mástil de la guitarra.
+   */
+  const ukeSeconds = (songInstruments?.find((i) => i.id === 'ukelele')?.segments ?? []).reduce((a, [x, y]) => a + (y - x), 0);
+  const songSeconds = bars.length ? bars[bars.length - 1]!.end - bars[0]!.start : 0;
+  const ukeSong = videoTab?.instrument === 'ukulele' || (hasUke && songSeconds > 0 && ukeSeconds >= 0.5 * songSeconds);
+  const ukeSourceNotes = useMemo<[number, number, number, number][]>(
+    () => (videoTabOk && videoTab!.instrument === 'ukulele' ? videoSheet : ((ukeNotes?.notes as [number, number, number, number][] | undefined) ?? [])),
+    [videoTabOk, videoTab, videoSheet, ukeNotes],
+  );
+  const [showGuitarNet, setShowGuitarNet] = useState(false);
+  const fromUke = ukeSong && ukeSourceNotes.length > 0 && !showGuitarNet;
+  /**
+   * La TAB del ukelele pasada a guitarra con LA MISMA FORMA DE MANO: las 4 cuerdas agudas de la guitarra con cejilla
+   * en el 5 son las del ukelele (Sol-Do-Mi-La), así que cada nota va en la cuerda equivalente, 5 trastes más arriba
+   * (La→mi, Mi→si, Do→sol). La cuerda Sol del ukelele es aguda (Sol4): va en la si (3 trastes más arriba que el
+   * traste de ukelele + 5) o, si esa ya suena en el mismo golpe, en la sol. Mismas notas, mismo sonido que el vídeo.
+   * Sin TAB del vídeo (solo lo que oye la red), la digitación la elige el buscador de posiciones.
+   */
+  const ukeGuitarEvents = useMemo(() => {
+    if (!ukeSong || !ukeSourceNotes.length) return [] as TabEvent[];
+    if (videoTabOk && videoTab!.instrument === 'ukulele') {
+      const byOnset = new Map<number, { onset: number; midi: number; string: number }[]>();
+      for (const n of videoTab!.notes!) {
+        const g = byOnset.get(n.onset) ?? [];
+        g.push(n);
+        byOnset.set(n.onset, g);
+      }
+      const timed: { time: number; midi: number; string?: number }[] = [];
+      for (const g of byOnset.values()) {
+        const used = new Set<number>();
+        // Primero las cuerdas La, Mi y Do (fijas); luego la Sol aguda donde quepa.
+        for (const n of g.filter((x) => x.string !== 4)) {
+          used.add(n.string);
+          timed.push({ time: n.onset, midi: n.midi, string: n.string });
+        }
+        for (const n of g.filter((x) => x.string === 4)) {
+          const row = !used.has(2) && n.midi - 59 <= 19 ? 2 : !used.has(3) && n.midi - 55 <= 19 ? 3 : undefined;
+          if (row) used.add(row);
+          timed.push({ time: n.onset, midi: n.midi, ...(row ? { string: row } : {}) });
+        }
+      }
+      timed.sort((x, y) => x.time - y.time);
+      return timedNotesToTabEvents(timed, bars, bpb, 'guitar') as TabEvent[];
+    }
+    return timedNotesToTabEvents(ukeSourceNotes.map((n) => ({ time: n[0], midi: n[2] })), bars, bpb, 'guitar') as TabEvent[];
+  }, [ukeSong, ukeSourceNotes, videoTabOk, videoTab, bars, bpb]);
+
   /* ---------- Qué pestañas hay: lo que suena y, para lo que no, su arreglo ---------- */
   // Una pista «suena» mientras se transcribe o si tiene notas; si la red no sacó nada (pista vacía), no.
   const sounds = (s?: StemNoteState) => !!s && s.status !== 'none';
   const has = (stem: string) => stems.includes(stem);
   const present: Record<InstTab, boolean> = {
     ukulele: videoTab?.instrument === 'ukulele' || hasUke,
-    guitar: has('guitar') && (sounds(notes.guitar) || !!guitar),
+    guitar: (has('guitar') && (sounds(notes.guitar) || !!guitar)) || (ukeSong && ukeSourceNotes.length > 0),
     bass: has('bass') && sounds(notes.bass),
     drums: has('drums') && !!analysis.drums,
     piano: has('piano') && sounds(notes.piano),
@@ -427,14 +512,30 @@ export function VideoInstruments({
     voice: has('vocals') && (sounds(notes.vocals) || analysis.melody.length > 0),
   };
   const ARR_FOR: Partial<Record<InstTab, ArrangeTarget>> = { guitar: 'guitar', bass: 'bass', piano: 'piano', violin: 'violin' };
-  const tabList: { id: string; label: string; arrange?: ArrangeTarget }[] = [];
+  /** Lo que se pidió analizar de cada pestaña (la voz: su partitura o el karaoke). */
+  const PART_OF: Record<InstTab, PartId> = { ukulele: 'ukulele', guitar: 'guitar', bass: 'bass', drums: 'drums', piano: 'piano', violin: 'violin', other: 'other', voice: 'vocals' };
+  const asked = (t: InstTab) => !plan || needsNotes(plan, PART_OF[t]);
+  /** Puede que suene (tiene su pista, o el reconocedor lo oye): si no se pidió, se ofrece pedirlo. */
+  const plausible: Record<InstTab, boolean> = {
+    ukulele: hasUke || videoTab?.instrument === 'ukulele',
+    guitar: has('guitar'),
+    bass: has('bass'),
+    drums: has('drums'),
+    piano: has('piano'),
+    violin: hasViolin,
+    other: has('other'),
+    voice: has('vocals'),
+  };
+  const tabList: { id: string; label: string; arrange?: ArrangeTarget; ask?: InstTab }[] = [];
   for (const t of ['ukulele', 'guitar', 'bass', 'drums', 'piano', 'violin', 'other', 'voice'] as InstTab[]) {
-    if (present[t]) tabList.push({ id: t, label: TAB_LABEL[t] });
+    if (!asked(t) && plausible[t]) tabList.push({ id: `ask:${t}`, label: `${TAB_LABEL[t].replace(' / teclado', '')} ＋`, ask: t });
+    else if (present[t] && asked(t)) tabList.push({ id: t, label: TAB_LABEL[t] });
     else if (ARR_FOR[t]) tabList.push({ id: `arr:${ARR_FOR[t]}`, label: `${TAB_LABEL[t].replace(' / teclado', '')} (arreglo)`, arrange: ARR_FOR[t] });
   }
-  for (const a of ['ukelele', 'charango', 'flute'] as ArrangeTarget[]) if (!(a === 'ukelele' && present.ukulele)) tabList.push({ id: `arr:${a}`, label: ARRANGE_LABEL[a], arrange: a });
+  for (const a of ['ukelele', 'charango', 'flute'] as ArrangeTarget[]) if (!(a === 'ukelele' && (present.ukulele || tabList.some((x) => x.ask === 'ukulele')))) tabList.push({ id: `arr:${a}`, label: ARRANGE_LABEL[a], arrange: a });
   const tab = tabList.some((t) => t.id === tabChoice) ? tabChoice : tabList[0]!.id;
   const arrangeTarget = tabList.find((t) => t.id === tab)?.arrange ?? null;
+  const askTab = tabList.find((t) => t.id === tab)?.ask ?? null;
   /** Lo que suena en la canción, para sacar los arreglos (las pistas vacías no cuentan). */
   const arrangeSources = useMemo<ArrangeSources>(() => {
     const ok = (s?: StemNoteState) => (s?.status === 'done' && s.notes?.length ? (s.notes as TimedNote4[]) : undefined);
@@ -496,6 +597,12 @@ export function VideoInstruments({
         ))}
       </div>
 
+      {askTab && (
+        <div className="ana-notasked" style={{ marginTop: 10 }}>
+          <p className="muted">No pediste {INST_NAME[askTab]} al analizar este vídeo, así que no se sacó su partitura ni su tablatura.</p>
+          {onAskPart && <button className="btn small" onClick={() => onAskPart(PART_OF[askTab])}>Analizar {INST_NAME[askTab]} ahora</button>}
+        </div>
+      )}
       {arrangeTarget && (
         <div style={{ marginTop: 10 }}>
           {onTogglePlay && (
@@ -551,7 +658,31 @@ export function VideoInstruments({
         </div>
       )}
 
-      {tab === 'guitar' && (
+      {tab === 'guitar' && ukeSong && ukeSourceNotes.length > 0 && (
+        <div className="row" style={{ gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
+          <span className="muted" style={{ fontSize: 13 }}>
+            {fromUke
+              ? `En este vídeo suena un ukelele, no una guitarra: esto es lo que toca el ukelele ${videoTabOk && videoTab!.instrument === 'ukulele' ? '(la TAB del vídeo)' : ''} pasado a la guitarra: mismas notas y la misma forma de mano, 5 trastes más arriba (con cejilla en el 5, los mismos trastes que el ukelele en las 4 cuerdas agudas).`
+              : 'Lo que oyó la red de guitarra en su pista (aquí es el ukelele, y se equivoca a menudo).'}
+          </span>
+          <button className="btn small ghost" onClick={() => setShowGuitarNet((v) => !v)}>{fromUke ? 'Ver lo que oyó la red de guitarra' : 'Volver a la del ukelele'}</button>
+        </div>
+      )}
+      {tab === 'guitar' && fromUke && (
+        <div style={{ marginTop: 10 }}>
+          {followBar('ukulele')}
+          <details className="inst-sheet">
+            <summary>Partitura para guitarra (las notas del ukelele)</summary>
+            <LeadSheetView beatsPerBar={bpb} notes={ukeSourceNotes} bars={bars} songKey={analysis.key} bpm={analysis.bpm} title={title} heading="Guitarra (desde el ukelele)" partName="Guitarra" {...sheetProps('guitar-from-uke')} position={position} getPosition={getPosition} onSeek={onSeek} />
+          </details>
+          <details className="inst-sheet" open>
+            <summary>Tablatura para guitarra que sigue la canción</summary>
+            <FollowTab beatsPerBar={bpb} events={ukeGuitarEvents} tuningId="guitar" bars={bars} position={position} getPosition={getPosition} onSeek={onSeek} />
+            {onOpenTab && <button className="btn small ghost" style={{ marginTop: 6 }} onClick={() => onOpenTab('Guitarra (desde el ukelele)', ukeGuitarEvents, 'guitar')}>Abrir en Tablaturas</button>}
+          </details>
+        </div>
+      )}
+      {tab === 'guitar' && !fromUke && (
         <div style={{ marginTop: 10 }}>
           {followBar('guitar')}
           {status(notes.guitar)}

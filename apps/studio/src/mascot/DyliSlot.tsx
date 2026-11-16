@@ -8,7 +8,12 @@ import { Egg, type EggMode } from './Egg';
 import { useKaraokeSinging } from './karaokeSignal';
 import { mascot } from './store';
 
-export function DyliSlot({ awake: here, size, onEggClick, eggTitle, children }: { awake: boolean; size: number; onEggClick: () => void; eggTitle: string; children: ReactNode }) {
+/**
+ * `eggScale` (escritorio): mientras es huevo se ve más pequeño (abajo, centrado), discreto (semitransparente hasta que
+ * pasas el ratón) y tranquilo; al romperse vuelve a su tamaño para que Dyli salga en su sitio.
+ */
+export function DyliSlot({ awake: here, size, onEggClick, eggTitle, children, eggScale = 1 }: { awake: boolean; size: number; onEggClick: () => void; eggTitle: string; children: ReactNode; eggScale?: number }) {
+  const [hover, setHover] = useState(false);
   // Mientras cantas en el karaoke, Dyli se mete en su huevo (quieto, sin gastar gráfica) y sale al terminar; dentro
   // del karaoke aparece en estampas (lo eligió el usuario: a 4 fps se veía a tirones).
   const singing = useKaraokeSinging();
@@ -43,11 +48,24 @@ export function DyliSlot({ awake: here, size, onEggClick, eggTitle, children }: 
       {/* Durante el relevo Dyli ya se está pintando, pero invisible: el huevo lo tapa por completo. */}
       {showDyli ? <div style={{ opacity: phase === 'handover' ? 0 : 1 }}>{children}</div> : null}
       {phase !== 'dyli' ? (
-        <div style={{ position: 'absolute', inset: 0, pointerEvents: phase === 'handover' ? 'none' : undefined }}>
+        <div
+          onPointerEnter={() => setHover(true)}
+          onPointerLeave={() => setHover(false)}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            pointerEvents: phase === 'handover' ? 'none' : undefined,
+            transformOrigin: '50% 92%',
+            transform: phase === 'egg' && eggScale !== 1 ? `scale(${eggScale})` : undefined,
+            opacity: phase === 'egg' && eggScale !== 1 && !hover ? 0.55 : 1,
+            transition: 'transform 0.35s ease, opacity 0.3s ease',
+          }}
+        >
           <Egg
             size={size}
             mode={eggMode}
             still={singing}
+            calm={eggScale !== 1}
             title={phase === 'egg' ? (singing ? 'Dyli te mira desde su huevo mientras cantas' : eggTitle) : undefined}
             onClick={phase === 'egg' && !singing ? onEggClick : undefined}
             onHatched={() => {
