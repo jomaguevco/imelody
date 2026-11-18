@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { registerScores } = require('./scores.cjs');
 const { registerMedia } = require('./media.cjs');
-const { registerBuddy, openBuddy, buddyWindow, buddyClosedAt } = require('./buddy.cjs');
+const { registerBuddy, openBuddy, hideBuddy, buddyWindow, buddyClosedAt } = require('./buddy.cjs');
 /** Cuándo se cerró la ventana de iMelody (para saber qué fue lo último en cerrarse). */
 let mainClosedAt = 0;
 
@@ -28,6 +28,12 @@ const { registerPublishing } = require('./publishing.cjs');
 const { registerPhoneMic } = require('./phonemic.cjs');
 
 let mainWin = null;
+/* Una sola iMelody: si ya está en segundo plano (Dyli en el escritorio) y la vuelves a abrir desde el menú Inicio, se
+   trae su ventana (antes arrancaba otra copia entera, con otro Dyli). */
+let openAppRef = null;
+const firstInstance = app.requestSingleInstanceLock();
+if (!firstInstance) app.quit();
+else app.on('second-instance', () => openAppRef?.());
 
 // Dyli puede hablar y escuchar sin que antes hayas hecho clic (al decir su nombre o con el atajo).
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -251,6 +257,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (!firstInstance) return;
   // La página local solo necesita audio (guitarra y micro), MIDI y pantalla completa (el karaoke).
   const allowed = new Set(['media', 'midi', 'midiSysex', 'fullscreen']);
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
@@ -276,19 +283,22 @@ app.whenReady().then(() => {
   createWindow();
   // Dyli puede abrir iMelody (o traerla delante) y llevarte a una sección.
   registerBuddy({
-    openApp: (tab) => {
+    mainWindow: () => mainWin,
+    openApp: (openAppRef = (tab) => {
       if (!mainWin) createWindow();
       const w = mainWin;
       if (!w) return;
       if (w.isMinimized()) w.restore();
       w.show();
       w.focus();
+      // Con la app abierta, Dyli vive en ella: el del escritorio se va.
+      hideBuddy();
       if (tab) {
         const send = () => w.webContents.send('app:goto', tab);
         if (w.webContents.isLoading()) w.webContents.once('did-finish-load', () => setTimeout(send, 800));
         else send();
       }
-    },
+    }),
   });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

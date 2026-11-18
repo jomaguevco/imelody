@@ -7,7 +7,7 @@ import { VideoPanel } from './components/VideoPanel';
 import { ExplorePanel } from './components/ExplorePanel';
 import { TabsPanel } from './components/TabsPanel';
 import { Icon } from './icons';
-import { MascotCompanion } from './mascot/MascotCompanion';
+import { DesktopBuddy } from './mascot/DesktopBuddy';
 import { Splash } from './mascot/Splash';
 import { PublishCard } from './components/PublishCard';
 import { mascot } from './mascot/store';
@@ -31,15 +31,23 @@ const TONICS: { label: string; note: Note }[] = [
 
 type Tab = 'tuner' | 'listen' | 'explore' | 'sheets' | 'tabs' | 'videos' | 'scales' | 'instruments' | 'circle' | 'progressions' | 'melody' | 'midi' | 'score' | 'song';
 
+/* 17-nov: el menú, por lo que más se usa. Primero las canciones (vídeos, karaoke, acordes), luego tocar con tu
+   instrumento (con el afinador al lado, antes solo en un grupo aparte al final), crear y aprender. */
 const TAB_GROUPS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
+  {
+    title: 'Canciones',
+    tabs: [
+      { id: 'videos', label: 'Vídeos y canciones' },
+      { id: 'explore', label: 'Explorar canciones' },
+      { id: 'sheets', label: 'Leer partituras' },
+      { id: 'tabs', label: 'Tablaturas' },
+    ],
+  },
   {
     title: 'Tocar',
     tabs: [
       { id: 'listen', label: 'Escuchar instrumento' },
-      { id: 'explore', label: 'Explorar canciones' },
-      { id: 'sheets', label: 'Leer partituras' },
-      { id: 'tabs', label: 'Tablaturas' },
-      { id: 'videos', label: 'Vídeos y canciones' },
+      { id: 'tuner', label: 'Afinador' },
       { id: 'midi', label: 'Teclado MIDI' },
     ],
   },
@@ -48,7 +56,7 @@ const TAB_GROUPS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
     tabs: [
       { id: 'progressions', label: 'Progresiones' },
       { id: 'melody', label: 'Melodías' },
-      { id: 'score', label: 'Partitura' },
+      { id: 'score', label: 'Escribir partitura' },
       { id: 'song', label: 'Compositor' },
     ],
   },
@@ -58,12 +66,6 @@ const TAB_GROUPS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
       { id: 'scales', label: 'Escalas y acordes' },
       { id: 'instruments', label: 'Instrumentos' },
       { id: 'circle', label: 'Círculo de quintas' },
-    ],
-  },
-  {
-    title: 'Herramientas',
-    tabs: [
-      { id: 'tuner', label: 'Afinador' },
     ],
   },
 ];
@@ -97,7 +99,22 @@ export function App() {
   const [tonicLabel, setTonicLabel] = useState('C');
   const [mode, setMode] = useState<Mode>('major');
   const [tempo, setTempo] = useState(110);
-  const [tab, setTab] = useState<Tab>('listen');
+  // Se abre donde lo dejaste (antes siempre en «Escuchar instrumento»).
+  const [tab, setTab] = useState<Tab>(() => {
+    try {
+      const t = localStorage.getItem('imelody.tab') as Tab | null;
+      return t && TAB_GROUPS.some((g) => g.tabs.some((x) => x.id === t)) ? t : 'videos';
+    } catch {
+      return 'videos';
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('imelody.tab', tab);
+    } catch {
+      /* solo esta sesión */
+    }
+  }, [tab]);
   // La app pesada se monta detrás de la pantalla de carga un poco después: así Dyli aparece fluido (antes el
   // montaje de todo a la vez trababa su animación de entrada).
   const [booted, setBooted] = useState(false);
@@ -312,7 +329,6 @@ export function App() {
       {booted && (
       <div className="workspace">
         <nav className="tabs" aria-label="Secciones">
-          <MascotCompanion section={tab} />
           {TAB_GROUPS.map((group) => (
             <div className="tab-group" key={group.title}>
               <div className="tab-group-title">{group.title}</div>
@@ -330,6 +346,8 @@ export function App() {
             </div>
           ))}
           <PublishCard />
+          {/* Dyli, el asistente: abajo del menú, siempre a mano (con la app abierta vive aquí, no en el escritorio). */}
+          <DesktopBuddy docked />
         </nav>
 
         <main className="workspace-main">
@@ -369,7 +387,7 @@ export function App() {
         />
       </div>
       <div style={{ display: tab === 'videos' ? undefined : 'none' }}>
-        <VideoPanel active={tab === 'videos'} onOpenProgressions={() => setTab('progressions')} onOpenTabs={() => setTab('tabs')} onOpenExplore={(songId) => {
+        <VideoPanel active={tab === 'videos'} onShow={() => setTab('videos')} onOpenProgressions={() => setTab('progressions')} onOpenTabs={() => setTab('tabs')} onOpenExplore={(songId) => {
             setExploreRequest(songId ? { id: songId, returnTo: 'videos' } : null);
             setTab('explore');
           }}

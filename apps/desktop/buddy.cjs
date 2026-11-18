@@ -112,37 +112,37 @@ function openBuddy() {
   win.on('closed', () => {
     closedAt = Date.now();
     win = null;
-    try {
-      globalShortcut.unregister(RECORD_HOTKEY);
-      globalShortcut.unregister(TALK_HOTKEY);
-    } catch {
-      /* nada */
-    }
     if (tray) tray.destroy();
     tray = null;
   });
   writeState({ open: true });
   makeTray();
+}
+
+/* 17-nov: los atajos se registran UNA vez y van a donde esté Dyli: con la app abierta, a Dyli de la app; con la app
+   cerrada, al del escritorio (antes solo existían mientras estaba abierta la ventana del escritorio). */
+function sendHotkey(what) {
+  const target = win && !win.isDestroyed() ? win : hooks.mainWindow?.();
+  if (!target || target.isDestroyed()) return;
+  if (target === win) win.showInactive();
+  target.webContents.send('buddy:hotkey', what);
+}
+function registerHotkeys() {
   try {
-    globalShortcut.register(RECORD_HOTKEY, () => {
-      if (win && !win.isDestroyed()) {
-        win.showInactive();
-        win.webContents.send('buddy:hotkey', 'record');
-      }
-    });
+    globalShortcut.register(RECORD_HOTKEY, () => sendHotkey('record'));
   } catch {
     /* otro programa ya usa el atajo: se graba con el botón */
   }
   try {
-    globalShortcut.register(TALK_HOTKEY, () => {
-      if (win && !win.isDestroyed()) {
-        win.showInactive();
-        win.webContents.send('buddy:hotkey', 'talk');
-      }
-    });
+    globalShortcut.register(TALK_HOTKEY, () => sendHotkey('talk'));
   } catch {
     /* ocupado: se le habla con el botón */
   }
+}
+
+/** Con la app abierta, Dyli vive en ella: la ventana del escritorio se cierra sin más (no cuenta como «guardarlo»). */
+function hideBuddy() {
+  if (win && !win.isDestroyed()) win.close();
 }
 
 function closeBuddy() {
@@ -190,10 +190,10 @@ function registerBuddy(options) {
     // la hacía crecer un píxel cada vez y, al arrastrar a Dyli, la ventana (y la tarjeta de la canción) se agrandaba.
     win.setBounds({ x: Math.round(drag.x), y: Math.round(drag.y), width: W, height: H });
   });
-  // Siempre abierta al iniciar: Dyli despierta en la app y aquí, en el escritorio, queda su huevo (tocarlo lo trae).
-  openBuddy();
+  // Con la app abierta Dyli está dentro de ella: la ventana del escritorio solo se abre al cerrar la app.
+  registerHotkeys();
 }
 
 const buddyWindow = () => (win && !win.isDestroyed() ? win : null);
 
-module.exports = { registerBuddy, openBuddy, closeBuddy, buddyWindow, buddyClosedAt: () => closedAt };
+module.exports = { registerBuddy, openBuddy, closeBuddy, hideBuddy, buddyWindow, buddyClosedAt: () => closedAt };

@@ -78,7 +78,7 @@ export function VideoGuitar({
               <span className="video-guitar-kind">{PASSAGE_LABEL[p.kind]}</span>
               <span className="muted video-guitar-chords">{p.kind === 'silencio' ? '' : chordsOf(p)}</span>
               <div className="spacer" />
-              {p.kind !== 'silencio' && onLoop && <button className="btn ghost small" onClick={() => onLoop(p.start, p.end, PASSAGE_LABEL[p.kind].split(' (')[0]!)} title="Repetir este tramo"></button>}
+              {p.kind !== 'silencio' && onLoop && <button className="btn ghost small" onClick={() => onLoop(p.start, p.end, PASSAGE_LABEL[p.kind].split(' (')[0]!)} title="Repetir este tramo">Repetir</button>}
               {p.kind !== 'silencio' && onOpenTab && <button className="btn ghost small" onClick={() => openPassage(p)}>Tablatura</button>}
             </div>
           );

@@ -18,6 +18,7 @@ import { SingPractice } from './SingPractice';
 import { AnalysisOptions } from './AnalysisOptions';
 import { type AnalysisPlan, EMPTY_PLAN, PARTS, type PartId, explicitPlan, needsInstruments, needsLyrics, needsNotes, normalizePlan, planAdds, planHasAny, planOf } from '../analysisPlan';
 import { lyricsDataLines, voiceActivity } from '@imelody/core';
+import { bestTitleMatch, registerVideoControl, takePendingCommand, type DyliCommand } from '../mascot/dyliCommands';
 import { VIDEO_ANALYSIS_VERSION, loadUserSongs, songFromVideo, upsertUserSong, videoSongOutdated } from '../userSongs';
 
 const STEM_LABEL: Record<StemId, string> = {
@@ -29,11 +30,15 @@ const STEM_LABEL: Record<StemId, string> = {
   other: 'Otros',
 };
 const STATUS_TEXT: Record<MediaMeta['status'], string> = { pending: 'En cola', working: 'Procesando…', ready: 'Listo', failed: 'Falló' };
-type VideoSection = 'instruments' | 'progression' | 'stems';
-const VIDEO_SECTIONS: { id: VideoSection; label: string; hint: string }[] = [
-  { id: 'instruments', label: 'Partituras y tablaturas', hint: 'cada instrumento' },
-  { id: 'progression', label: 'Progresión para tocar', hint: 'partes y diagramas' },
-  { id: 'stems', label: 'Pistas por separado', hint: 'quitar o dejar solo uno' },
+/* 17-nov: UN SOLO nivel de pestañas, por lo que más se usa (antes dos niveles: Acordes/Letra/Cantar junto al vídeo y
+   Partituras/Progresión/Pistas debajo, que confundía). La progresión vive ahora dentro de «Acordes». */
+type VideoTab = 'chords' | 'lyrics' | 'sing' | 'scores' | 'stems';
+const VIDEO_TABS: { id: VideoTab; label: string; hint: string }[] = [
+  { id: 'chords', label: 'Acordes', hint: 'Toca con el acorde que suena y la progresión' },
+  { id: 'lyrics', label: 'Letra', hint: 'La letra con los acordes encima' },
+  { id: 'sing', label: 'Cantar', hint: 'Karaoke con tu micrófono' },
+  { id: 'scores', label: 'Partituras', hint: 'Partitura y tablatura de cada instrumento' },
+  { id: 'stems', label: 'Pistas', hint: 'Sube, baja o quita cada instrumento' },
 ];
 /** Píxeles por segundo en la línea de acordes. */
 const PX_PER_SECOND = 36;
@@ -323,6 +328,45 @@ function monoMix(buffers: AudioBuffer[]): Float32Array | null {
 const analysisCache = new Map<string, MediaAnalysisResult>();
 /** Notas de guitarra, bajo y piano ya transcritas, por vídeo (sobreviven a cambiar de vídeo). */
 const stemNotesCache = new Map<string, StemNotes>();
+/* 17-nov («bajones de FPS»): la preparación de fondo recorría TODOS los vídeos (179) en cada arranque y dejaba en
+   estas dos cachés el análisis y las notas de cada uno: cientos de MB de arrays en memoria, y con eso pausas largas del
+   recolector de basura en mitad del karaoke. Ahora solo se guardan en memoria los últimos vídeos abiertos; lo demás se
+   vuelve a leer del disco (es inmediato) al abrirlo. */
+const CACHE_KEEP = 3;
+const recentOpened: string[] = [];
+function keepInMemory(id: string) {
+  const i = recentOpened.indexOf(id);
+  if (i >= 0) recentOpened.splice(i, 1);
+  recentOpened.unshift(id);
+  recentOpened.length = Math.min(recentOpened.length, CACHE_KEEP);
+  for (const k of [...analysisCache.keys()]) if (!recentOpened.includes(k)) analysisCache.delete(k);
+  for (const k of [...stemNotesCache.keys()]) if (!recentOpened.includes(k)) stemNotesCache.delete(k);
+}
+function forgetBackground(id: string) {
+  if (recentOpened.includes(id)) return;
+  analysisCache.delete(id);
+  stemNotesCache.delete(id);
+}
+/** Vídeos ya preparados del todo (con su plan y versión): en el siguiente arranque no se vuelven a recorrer. */
+const PREPARED_KEY = 'imelody.video.prepared';
+function loadPrepared(): Record<string, string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(PREPARED_KEY) ?? '{}') as Record<string, string>;
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+function savePrepared(id: string, key: string | null) {
+  try {
+    const all = loadPrepared();
+    if (key) all[id] = key;
+    else delete all[id];
+    localStorage.setItem(PREPARED_KEY, JSON.stringify(all));
+  } catch {
+    /* sin almacenamiento */
+  }
+}
 /** Transcripciones en marcha: si se pide otra vez la misma (al reabrir el vídeo), se espera esa. */
 const stemNotesInFlight = new Map<string, Promise<{ notes: [number, number, number, number][]; lead?: [number, number, number, number][]; layers?: { split?: string } } | null>>();
 function fetchStemNotes(bridge: NonNullable<NonNullable<ReturnType<typeof desktop>>['media']>, id: string, stem: 'guitar' | 'bass' | 'piano' | 'vocals' | 'other' | 'violin', background = false) {
@@ -459,10 +503,26 @@ function NotAsked({ what, onAsk }: { what: string; onAsk?: () => void }) {
   );
 }
 
-export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOpenExplore, onOpenScore }: { active?: boolean; onOpenProgressions: () => void; onOpenTabs?: () => void; onOpenExplore?: (songId?: string) => void; onOpenScore?: (id: string) => void }) {
+export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOpenExplore, onOpenScore, onShow }: { active?: boolean; onOpenProgressions: () => void; onOpenTabs?: () => void; onOpenExplore?: (songId?: string) => void; onOpenScore?: (id: string) => void; onShow?: () => void }) {
   const bridge = desktop()?.media;
   const [items, setItems] = useState<MediaMeta[]>([]);
   const [url, setUrl] = useState('');
+  /** Buscar en la lista y qué mostrar (con 100+ vídeos, sin esto no se encontraba nada). */
+  const [query, setQuery] = useState('');
+  const [listFilter, setListFilter] = useState<'all' | 'busy' | 'failed'>('all');
+  /** Vídeo pendiente de confirmar que se quita (antes la × lo borraba al momento, con horas de análisis). */
+  const [confirmDel, setConfirmDel] = useState<string | null>(null);
+  /* La cabecera del vídeo y la reproducción se quedan pegadas arriba al bajar: la reproducción va justo debajo de la
+     cabecera midiendo su alto real (antes, con un alto fijo, se montaban o dejaban ver el contenido por el hueco). */
+  const headObs = useRef<ResizeObserver | null>(null);
+  const headRef = useCallback((el: HTMLDivElement | null) => {
+    headObs.current?.disconnect();
+    headObs.current = null;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => el.parentElement?.style.setProperty('--video-head-h', `${Math.ceil(el.getBoundingClientRect().height)}px`));
+    ro.observe(el);
+    headObs.current = ro;
+  }, []);
   /** Archivos elegidos de tu PC, a la espera de elegir qué analizar. */
   const [files, setFiles] = useState<string[]>([]);
   /** Qué analizar del vídeo que se va a añadir: empieza vacío y «Analizar» no se activa hasta elegir algo. */
@@ -486,6 +546,8 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   const [analysisProgress, setAnalysisProgress] = useState<number | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [position, setPosition] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const durationRef = useRef(0);
   const [playing, setPlaying] = useState(false);
   const [levels, setLevels] = useState<Record<StemId, { volume: number; mute: boolean; solo: boolean }>>(() =>
     Object.fromEntries((Object.keys(STEM_LABEL) as StemId[]).map((s) => [s, { volume: 1, mute: false, solo: false }])) as Record<StemId, { volume: number; mute: boolean; solo: boolean }>,
@@ -511,19 +573,19 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
       return !o;
     });
   const [addedToExplore, setAddedToExplore] = useState(false);
-  /** Qué pestaña se ve debajo de la reproducción (se recuerda). */
-  const [section, setSection] = useState<VideoSection>(() => {
+  /** La pestaña del vídeo (se recuerda). */
+  const [vtab, setVtabState] = useState<VideoTab>(() => {
     try {
-      const v = localStorage.getItem('imelody.video.section');
-      return VIDEO_SECTIONS.some((s) => s.id === v) ? (v as VideoSection) : 'instruments';
+      const v = localStorage.getItem('imelody.video.tab');
+      return VIDEO_TABS.some((t) => t.id === v) ? (v as VideoTab) : 'chords';
     } catch {
-      return 'instruments';
+      return 'chords';
     }
   });
-  const chooseSection = (s: VideoSection) => {
-    setSection(s);
+  const setVtab = (t: VideoTab) => {
+    setVtabState(t);
     try {
-      localStorage.setItem('imelody.video.section', s);
+      localStorage.setItem('imelody.video.tab', t);
     } catch {
       /* solo esta sesión */
     }
@@ -531,7 +593,9 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   /** Acordes sencillos (tríadas) y formas con cejilla: los mismos junto al vídeo, en la línea de tiempo y al tocar la progresión. */
   const [simpleChords, setSimpleChords] = useState(true);
   /** Debajo del vídeo: nada, la letra con acordes o la práctica de canto. */
-  const [view, setView] = useState<'none' | 'lyrics' | 'sing'>('none');
+  const view: 'none' | 'lyrics' | 'sing' = vtab === 'lyrics' ? 'lyrics' : vtab === 'sing' ? 'sing' : 'none';
+  /** Junto al vídeo solo en Acordes y Letra; en Partituras y Pistas el vídeo se esconde (sigue cargado) y manda el contenido. */
+  const showStage = vtab === 'chords' || vtab === 'lyrics' || vtab === 'sing';
   const viewRef = useRef(view);
   viewRef.current = view;
   // Al cantar, la voz original se quita (karaoke); al salir, vuelve como estaba.
@@ -673,8 +737,19 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   useEffect(() => {
     if (!bridge || openId || prepRunning.current || processingPaused) return;
     // Cada vídeo una vez por plan: si le añades cosas («Analizar más cosas»), se prepara lo nuevo.
-    const prepKey = (m: MediaMeta) => `${m.id}|${JSON.stringify(planOf(m))}`;
-    const next = items.find((m) => m.status === 'ready' && !prepDone.current.has(prepKey(m)));
+    const prepKey = (m: MediaMeta) => `${m.id}|${JSON.stringify(planOf(m))}|v${VIDEO_ANALYSIS_VERSION}`;
+    // Los que ya quedaron preparados en otra sesión no se recorren otra vez (antes: todos en cada arranque).
+    const persisted = loadPrepared();
+    const already = items.filter((m) => m.status === 'ready' && !m.extending && !prepDone.current.has(prepKey(m)) && persisted[m.id] === prepKey(m));
+    if (already.length) {
+      for (const m of already) prepDone.current.add(prepKey(m));
+      setPrep((p) => {
+        const n = { ...p };
+        for (const m of already) if (!n[m.id]) n[m.id] = '✓ Todo preparado';
+        return n;
+      });
+    }
+    const next = items.find((m) => m.status === 'ready' && !m.extending && !prepDone.current.has(prepKey(m)));
     if (!next) return;
     prepRunning.current = true;
     prepDone.current.add(prepKey(next));
@@ -731,9 +806,11 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
           }
         }
         say(result ? '✓ Todo preparado' : 'No se pudieron sacar los acordes', 100);
+        if (result) savePrepared(id, prepKey(next));
       } catch (e) {
         say(`No se pudo preparar: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
+        forgetBackground(id);
         prepRunning.current = false;
         setPrepTick((t) => t + 1);
       }
@@ -795,6 +872,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
     setError(null);
     // Volúmenes, silencios y «solo» empiezan limpios en cada vídeo.
     setLevels(Object.fromEntries((Object.keys(STEM_LABEL) as StemId[]).map((s) => [s, { volume: 1, mute: false, solo: false }])) as typeof levels);
+    keepInMemory(openId);
     setAnalysis(analysisCache.get(openId) ?? null);
     setStemNotes(stemNotesCache.get(openId) ?? {});
     setAddedToExplore(false);
@@ -892,6 +970,13 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
       const every = viewRef.current === 'sing' ? 1000 : 33;
       if (now - last < 33) return;
       player.tick();
+      // La duración llega cuando el audio ya cargó: antes se leía al dibujar y se quedaba en 0:00 (y la barra de
+      // tiempo sin recorrido) hasta pulsar ▶.
+      const d = player.duration || 0;
+      if (Math.abs(d - durationRef.current) > 0.05) {
+        durationRef.current = d;
+        setDuration(d);
+      }
       const video = videoRef.current;
       if (video) {
         if (video.playbackRate !== player.rate) video.playbackRate = player.rate;
@@ -1140,6 +1225,114 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
     onOpenTabs();
   };
 
+  /* ---------- Dyli maneja Vídeos: abrir una canción en una pestaña y controlar la que suena ---------- */
+  const STEM_IDS = Object.keys(STEM_LABEL) as StemId[];
+  const dyliRun = async (c: DyliCommand): Promise<string> => {
+    if (c.kind === 'open_video') {
+      const ready = items.filter((m) => m.status === 'ready');
+      const hit = bestTitleMatch(ready, c.query);
+      if (!hit) {
+        const some = ready.slice(0, 12).map((m) => m.title).join(' | ');
+        return `No encontré «${c.query}» en la biblioteca. Hay ${ready.length} vídeos, por ejemplo: ${some}`;
+      }
+      onShow?.();
+      if (openId !== hit.id) openItem(hit.id);
+      setVtab(c.tab);
+      return `Abierto «${hit.title}» en ${VIDEO_TABS.find((t) => t.id === c.tab)?.label ?? c.tab}.`;
+    }
+    const player = playerRef.current;
+    if (!open || !player) return 'No hay ningún vídeo abierto (o aún se está cargando).';
+    onShow?.();
+    const stem = STEM_IDS.includes(c.stem as StemId) ? (c.stem as StemId) : null;
+    switch (c.action) {
+      case 'play':
+        if (!player.playing) await togglePlay();
+        return 'Sonando.';
+      case 'pause':
+        if (player.playing) await togglePlay();
+        return 'En pausa.';
+      case 'restart':
+        seek(0);
+        if (!player.playing) await togglePlay();
+        return 'Desde el principio.';
+      case 'seek':
+        seek(Math.max(0, Math.min(duration || c.value, c.value)));
+        return `En el segundo ${Math.round(c.value)}.`;
+      case 'pitch': {
+        const n = Math.max(-7, Math.min(7, Math.round(c.value)));
+        await setSemis(n);
+        return n ? `Tono ${n > 0 ? '+' : ''}${n} semitonos.` : 'Tono original.';
+      }
+      case 'speed': {
+        const allowed = [1, 0.9, 0.8, 0.75, 0.65, 0.5];
+        const r = allowed.reduce((a, b) => (Math.abs(b - c.value) < Math.abs(a - c.value) ? b : a), 1);
+        setRate(r);
+        return `Velocidad ${Math.round(r * 100)} %.`;
+      }
+      case 'loop': {
+        const n = Math.max(1, Math.min(16, Math.round(c.value) || 4));
+        if (!analysis?.bars?.length) return 'Aún no tengo los compases de esta canción.';
+        loopBars(n);
+        return `Repitiendo ${n} ${n > 1 ? 'compases' : 'compás'}.`;
+      }
+      case 'stop_loop':
+        setLoop(null);
+        return 'Sin repetir.';
+      case 'mute':
+      case 'solo':
+        if (!stem || !(stem in levels)) return 'Ese instrumento no está separado en este vídeo.';
+        setLevels((v) => {
+          const next = Object.fromEntries(Object.entries(v).map(([k, l]) => [k, { ...l, solo: false }])) as typeof v;
+          next[stem] = c.action === 'mute' ? { ...next[stem], mute: true } : { ...next[stem], mute: false, solo: true, volume: next[stem].volume || 1 };
+          return next;
+        });
+        return c.action === 'mute' ? `Quitado: ${STEM_LABEL[stem].toLowerCase()}.` : `Solo ${STEM_LABEL[stem].toLowerCase()}.`;
+      case 'unmute_all':
+        setLevels((v) => Object.fromEntries(Object.entries(v).map(([k, l]) => [k, { ...l, mute: false, solo: false, volume: l.volume || 1 }])) as typeof v);
+        return 'Se oye todo.';
+      case 'tab': {
+        const t = VIDEO_TABS[Math.round(c.value)];
+        if (!t) return 'Pestaña no válida.';
+        setVtab(t.id);
+        return `Pestaña ${t.label}.`;
+      }
+      default:
+        return 'Acción no válida.';
+    }
+  };
+  const dyliDescribe = () => {
+    const parts = [`biblioteca de vídeos: ${items.filter((m) => m.status === 'ready').length} listos`];
+    if (open) {
+      parts.push(`vídeo abierto: «${open.title}», pestaña ${VIDEO_TABS.find((t) => t.id === vtab)?.label}`);
+      parts.push(`${playerRef.current?.playing ? 'sonando' : 'en pausa'} en ${fmt(playerRef.current?.position() ?? 0)} de ${fmt(duration)}`);
+      if (analysis?.key) parts.push(`tonalidad ${keyToString(shiftKey(analysis.key, semis))}${semis ? ` (original ${keyToString(analysis.key)}, tono ${semis > 0 ? '+' : ''}${semis})` : ''}`);
+      if (analysis?.bpm) parts.push(`${analysis.bpm} BPM`);
+      if (rate !== 1) parts.push(`velocidad ${Math.round(rate * 100)} %`);
+      if (loop) parts.push(`repitiendo ${loop.label}`);
+      const off = STEM_IDS.filter((st) => levels[st]?.mute).map((st) => STEM_LABEL[st].toLowerCase());
+      if (off.length) parts.push(`sin ${off.join(', ')}`);
+    } else parts.push('ningún vídeo abierto');
+    return parts.join('; ');
+  };
+  const dyliRef = useRef({ run: dyliRun, describe: dyliDescribe });
+  dyliRef.current = { run: dyliRun, describe: dyliDescribe };
+  useEffect(() => registerVideoControl((c) => dyliRef.current.run(c), () => dyliRef.current.describe()), []);
+  // Lo que pidió Dyli desde el escritorio antes de abrir la app: se hace en cuanto está la lista de vídeos.
+  useEffect(() => {
+    if (!items.length) return undefined;
+    const check = () => {
+      const c = takePendingCommand();
+      if (c) void dyliRef.current.run(c);
+    };
+    check();
+    window.addEventListener('focus', check);
+    window.addEventListener('storage', check);
+    return () => {
+      window.removeEventListener('focus', check);
+      window.removeEventListener('storage', check);
+    };
+  }, [items.length]);
+
   if (!bridge) {
     return (
       <div className="panel">
@@ -1164,7 +1357,6 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   const next = chordLine.find((s) => s.start > position) ?? null;
   const currentChord = current ? parseChordSymbol(shapeOf(current.symbol)) : null;
   const vocalNote = analysis?.melody.filter((n) => n.time <= position && position - n.time < 1.2).pop() ?? null;
-  const duration = playerRef.current?.duration ?? 0;
   /** Avance total de un vídeo (0-100): el procesado llega al 85 % y la preparación de la app hace el resto. */
   const percentOf = (m: MediaMeta): number => {
     if (m.status === 'pending' || m.status === 'working') return Math.min(85, m.percent ?? 0);
@@ -1177,12 +1369,11 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
 
   return (
     <div className="panel video-panel">
-      <h2>Vídeos y canciones</h2>
+      {!openId && <h2>Vídeos y canciones</h2>}
       {!openId && (
       <p className="hint">
-        Pega un enlace (YouTube y otros) o elige un vídeo o audio de tu PC: se separan voz, batería, bajo, guitarra, piano
-        y el resto, puedes escuchar cada uno por separado y se sacan los acordes, la tonalidad, el tempo y la progresión.
-        Usa solo vídeos que tengas derecho a descargar.
+        Pega un enlace o elige un archivo: se separan los instrumentos y salen acordes, letra y karaoke. Usa solo vídeos
+        que tengas derecho a descargar.
       </p>
       )}
       {!openId && (
@@ -1220,7 +1411,10 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
           <span>
             {processingPaused
               ? '⏸ Procesado en pausa: las canciones pendientes esperan y la que iba a medias sigue donde se quedó al reanudar.'
-              : 'Se están procesando canciones. Si el karaoke va lento, pausa el procesado.'}
+              : (() => {
+                  const n = items.filter((m) => m.status === 'pending' || m.status === 'working' || m.extending).length;
+                  return n ? `Procesando ${n === 1 ? '1 vídeo' : `${n} vídeos`}. Si el karaoke va lento, pausa el procesado.` : 'Preparando acordes y partituras. Si el karaoke va lento, pausa el procesado.';
+                })()}
           </span>
           <button className={processingPaused ? 'btn' : 'btn ghost'} onClick={togglePaused}>
             {processingPaused ? '▶ Reanudar procesado' : '⏸ Pausar procesado'}
@@ -1228,76 +1422,123 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
         </div>
       )}
 
-      <div className="sheet-library" style={{ marginTop: 12 }}>
-        {items.length === 0 && <p className="muted">Todavía no hay vídeos.</p>}
-        {(() => {
-          // Cuánto falta para que esté TODO preparado (todos los vídeos), con una barra.
-          const ps = items.filter((m) => m.status !== 'failed').map(percentOf);
-          if (!ps.length) return null;
-          const total = Math.floor(ps.reduce((a, b) => a + b, 0) / ps.length);
-          if (total >= 100) return null;
-          const left = ps.filter((p) => p < 100).length;
-          return (
-            <div className="video-total-progress">
-              <strong>Preparando todo: {total} %</strong>
-              <span className="ne-progress-bar video-pbar"><span style={{ width: `${total}%` }} /></span>
-              <span className="muted">{left === 1 ? 'falta 1 vídeo' : `faltan ${left} vídeos`}</span>
+      {(() => {
+        const busyOf = (m: MediaMeta) => m.status === 'pending' || m.status === 'working' || !!m.extending || (m.status === 'ready' && percentOf(m) < 100);
+        const counts = { all: items.length, busy: items.filter(busyOf).length, failed: items.filter((m) => m.status === 'failed').length };
+        const q = query.trim().toLowerCase();
+        const shown = items.filter((m) => (listFilter === 'busy' ? busyOf(m) : listFilter === 'failed' ? m.status === 'failed' : true) && (!q || m.title.toLowerCase().includes(q)));
+        return (
+          <>
+            {items.length > 0 && (
+              <div className="video-lib-bar">
+                <input type="text" className="video-lib-search" placeholder={`Buscar entre ${items.length} vídeos…`} value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Buscar vídeo" />
+                <div className="seg seg-small" role="tablist" aria-label="Qué vídeos ver">
+                  <button className={listFilter === 'all' ? 'active' : ''} onClick={() => setListFilter('all')}>Todos · {counts.all}</button>
+                  {(counts.busy > 0 || listFilter === 'busy') && <button className={listFilter === 'busy' ? 'active' : ''} onClick={() => setListFilter('busy')}>Preparándose · {counts.busy}</button>}
+                  {(counts.failed > 0 || listFilter === 'failed') && <button className={listFilter === 'failed' ? 'active' : ''} onClick={() => setListFilter('failed')}>Con fallo · {counts.failed}</button>}
+                </div>
+              </div>
+            )}
+            <div className="sheet-library video-library">
+              {items.length === 0 && <p className="muted">Todavía no hay vídeos: pega un enlace arriba para empezar.</p>}
+              {items.length > 0 && shown.length === 0 && <p className="muted">Ningún vídeo coincide{q ? ` con «${query.trim()}»` : ''}.</p>}
+              {shown.map((m) => {
+                const pct = percentOf(m);
+                const pmsg = prep[m.id];
+                const status =
+                  m.status === 'failed'
+                    ? `Falló${m.error ? ` · ${m.error}` : ''}`
+                    : m.status === 'working' || m.status === 'pending'
+                      ? m.progress || STATUS_TEXT[m.status]
+                      : m.extending && m.progress
+                        ? m.progress
+                        : pct < 100
+                          ? pmsg ?? 'Preparando…'
+                          : pmsg && !pmsg.startsWith('✓')
+                            ? pmsg
+                            : '';
+                return (
+                  <div key={m.id} className={`sheet-item video-item ${m.id === openId ? 'active' : ''} status-${m.status}`}>
+                    <button className="sheet-item-main" onClick={() => openItem(m.id)} disabled={m.status !== 'ready'} title={planSummary(m) ? `${m.title}\nAnalizado: ${planSummary(m)}` : m.title}>
+                      <strong>{m.title}</strong>
+                      {status && (
+                        <span className="muted video-item-status">
+                          {m.status !== 'failed' && m.status !== 'pending' && pct < 100 && <b className="video-pct">{pct} %</b>}
+                          <span className="video-item-msg">{status.replace(/[\s…·:]*\d+\s*%\s*$/, '')}</span>
+                        </span>
+                      )}
+                    </button>
+                    {/* Una sola barra, fina, en el borde de abajo de la tarjeta: no empuja ni tapa nada. */}
+                    {m.status !== 'failed' && m.status !== 'pending' && pct < 100 && <span className="video-item-bar" style={{ width: `${pct}%` }} aria-hidden />}
+                    {confirmDel === m.id ? (
+                      <div className="video-item-confirm" role="group" aria-label="Confirmar">
+                        <span>¿Quitar?</span>
+                        <button className="btn small danger" onClick={() => { setConfirmDel(null); savePrepared(m.id, null); void bridge.remove(m.id); }}>Sí</button>
+                        <button className="btn ghost small" onClick={() => setConfirmDel(null)}>No</button>
+                      </div>
+                    ) : (
+                      <div className="video-item-actions">
+                        {m.status === 'failed' && <button className="btn small" onClick={() => void bridge.retry(m.id)}>Reintentar</button>}
+                        <button className="icon-btn" onClick={() => void bridge.reveal(m.id)} title="Abrir la carpeta con las pistas" aria-label={`Carpeta de ${m.title}`}>
+                          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+                        </button>
+                        <button className="icon-btn" onClick={() => setConfirmDel(m.id)} title="Quitar este vídeo" aria-label={`Quitar ${m.title}`}>
+                          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M9 7V4h6v3" /></svg>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-          );
-        })()}
-        {items.map((m) => (
-          <div key={m.id} className={`sheet-item ${m.id === openId ? 'active' : ''} status-${m.status}`}>
-            <button className="sheet-item-main" onClick={() => openItem(m.id)} disabled={m.status !== 'ready'} title={m.source}>
-              <strong>{m.title}</strong>
-              <span className="muted">
-                {m.status !== 'failed' && percentOf(m) < 100 && (
-                  <>
-                    <b className="video-pct">{percentOf(m)} %</b>{' '}
-                  </>
-                )}
-                {m.status === 'working' || m.status === 'pending' ? m.progress || STATUS_TEXT[m.status] : m.status === 'ready' ? (m.extending && m.progress ? m.progress : prep[m.id] ?? 'Listo') : STATUS_TEXT[m.status]}
-                {m.status === 'failed' && m.error ? ` · ${m.error}` : ''}
-              </span>
-              {planSummary(m) && <span className="muted ana-summary">Analizado: {planSummary(m)}</span>}
-              {m.status !== 'failed' && percentOf(m) < 100 && (
-                <span className="ne-progress-bar video-pbar">
-                  <span style={{ width: `${percentOf(m)}%` }} />
-                </span>
-              )}
-            </button>
-            {m.status === 'failed' && <button className="btn ghost small" onClick={() => void bridge.retry(m.id)}>Reintentar</button>}
-            <button className="btn ghost small" onClick={() => void bridge.reveal(m.id)} title="Abrir la carpeta con las pistas">Carpeta</button>
-            <button className="btn ghost small" onClick={() => void bridge.remove(m.id)} aria-label={`Quitar ${m.title}`}>×</button>
-          </div>
-        ))}
-      </div>
+          </>
+        );
+      })()}
       </>
       )}
 
       {openId && (
-        <div className="explore-nav">
-          <button className="btn ghost small" onClick={backToList}>← Mis vídeos</button>
-          <span className="explore-nav-title">{open?.title ?? ''}</span>
-          <div className="spacer" />
-          {open && open.status !== 'ready' && <span className="muted">{open.status === 'failed' ? `No se pudo: ${open.error ?? ''}` : `${percentOf(open)} % · ${open.progress || 'Procesando…'}`}</span>}
-          {open?.status === 'failed' && <button className="btn ghost small" onClick={() => void bridge.retry(open.id)}>Reintentar</button>}
+        <div className="explore-nav video-head" ref={headRef}>
+          {/* Fila 1: de dónde vienes y qué canción es (el título se corta si es largo, nunca empuja lo demás). */}
+          <div className="video-head-row">
+            <button className="btn ghost small" onClick={backToList} title="Volver a la lista (Esc)">← Mis vídeos</button>
+            <span className="explore-nav-title" title={open?.title ?? ''}>{open?.title ?? ''}</span>
+            {open?.status === 'ready' && analysis?.key && (
+              <span className="video-badge" title={semis ? `Original: ${keyToString(analysis.key)}` : 'Tonalidad'}>
+                <strong>{keyToString(shiftKey(analysis.key, semis))}</strong>
+              </span>
+            )}
+            {open?.status === 'ready' && analysis?.bpm && <span className="video-badge"><strong>{analysis.bpm}</strong> BPM</span>}
+            {open && open.status !== 'ready' && <span className="muted">{open.status === 'failed' ? `No se pudo: ${open.error ?? ''}` : `${percentOf(open)} % · ${open.progress || 'Procesando…'}`}</span>}
+            {open?.status === 'failed' && <button className="btn ghost small" onClick={() => void bridge.retry(open.id)}>Reintentar</button>}
+          </div>
+          {/* Fila 2: qué ver (izquierda) y qué más hacer con el vídeo (derecha). */}
+          {open?.status === 'ready' && (
+            <div className="video-head-row">
+              <div className="video-tabs" role="tablist" aria-label="Apartados del vídeo">
+                {VIDEO_TABS.map((t) => (
+                  <button key={t.id} role="tab" aria-selected={vtab === t.id} className={`video-tab ${vtab === t.id ? 'active' : ''}`} onClick={() => setVtab(t.id)} title={t.hint}>
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <div className="spacer" />
+              {onOpenExplore && addedToExplore && <button className="btn ghost small" onClick={() => onOpenExplore(`video-${openId}`)} title="La misma canción en Explorar, con su letra, sus partituras y la canción original">Abrir en Explorar</button>}
+              {bridge.extendPlan && openPlan && (
+                <button className={`btn small ${morePlan ? '' : 'ghost'}`} onClick={() => setMorePlan(morePlan ? null : openPlan)} title="Letra, karaoke o partituras que no pediste al añadir el vídeo">＋ Analizar más</button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
       {open && open.status === 'ready' && (
-        <div className="card video-work" style={{ marginTop: 12 }}>
-          <div className="row video-meta">
-            {analysis?.key && <span className="video-badge">Tonalidad <strong>{keyToString(shiftKey(analysis.key, semis))}</strong>{semis ? <span className="muted"> (original {keyToString(analysis.key)})</span> : null}</span>}
-            {analysis?.bpm && <span className="video-badge"><strong>{analysis.bpm}</strong> BPM</span>}
-            {(loading ?? working) && <span className="muted video-line">{loading ?? working}</span>}
-            {analysisProgress !== null && <span className="muted video-line">Analizando acordes y tempo… {Math.round(analysisProgress * 100)} %</span>}
-            <div className="spacer" />
-            {open.extending && open.progress && <span className="muted video-line">{open.progress}</span>}
-            {onOpenExplore && addedToExplore && <button className="btn ghost small" onClick={() => onOpenExplore(`video-${openId}`)} title="La misma canción en Explorar, con su letra, sus partituras y la canción original">Abrir en Explorar</button>}
-            {bridge.extendPlan && openPlan && (
-              <button className={`btn small ${morePlan ? '' : 'ghost'}`} onClick={() => setMorePlan(morePlan ? null : openPlan)} title="Letra, karaoke o partituras que no pediste al añadir el vídeo">Analizar más cosas</button>
-            )}
-          </div>
+        <div className="card video-work">
+          {((loading ?? working) || analysisProgress !== null || (open.extending && open.progress)) && (
+            <div className="video-status-line muted">
+              {loading ?? working ?? (analysisProgress !== null ? `Analizando acordes y tempo… ${Math.round(analysisProgress * 100)} %` : open.progress)}
+            </div>
+          )}
           {morePlan && openPlan && (
             <div className="card ana-card">
               <h3>Analizar más cosas de este vídeo</h3>
@@ -1312,25 +1553,26 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
           )}
           {error && <p className="notice-warn">{error}</p>}
 
-          {/* Qué se ve junto al vídeo: los acordes, la letra con acordes o el karaoke. */}
-          <div className="seg video-views" role="tablist">
-            <button role="tab" aria-selected={view === 'none'} className={view === 'none' ? 'active' : ''} onClick={() => setView('none')}>Acordes</button>
-            <button role="tab" aria-selected={view === 'lyrics'} className={view === 'lyrics' ? 'active' : ''} onClick={() => setView('lyrics')}>Letra y acordes</button>
-            <button role="tab" aria-selected={view === 'sing'} className={view === 'sing' ? 'active' : ''} onClick={() => setView('sing')}>Cantar</button>
-          </div>
 
-          <div className={`video-stage-wrap view-${view} ${view !== 'sing' && !sideOpen ? 'side-closed' : ''}`}>
-            {videoUrl && <video ref={videoRef} src={videoUrl} muted playsInline className={`video-el ${view === 'sing' ? 'video-hidden' : ''}`} />}
-            {view !== 'sing' && !sideOpen && (
+          <div className={`video-stage-wrap view-${view} ${view !== 'sing' && !sideOpen ? 'side-closed' : ''} ${showStage ? '' : 'stage-hidden'}`}>
+            {videoUrl && <video ref={videoRef} src={videoUrl} muted playsInline className={`video-el ${view === 'sing' || !showStage ? 'video-hidden' : ''}`} />}
+            {showStage && view !== 'sing' && !sideOpen && (
               <button className="video-side-reopen" onClick={toggleSide} title={view === 'none' ? 'Mostrar los acordes' : 'Mostrar la letra'}>
                 <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="m15 6-6 6 6 6" /></svg>
                 <span>{view === 'none' ? 'Acordes' : 'Letra'}</span>
               </button>
             )}
-            {view === 'none' && sideOpen && (
+            {vtab === 'chords' && sideOpen && (
               <div className="video-now">
                 <div className="video-side-head">
                   <span className="listen-eyebrow">Suena</span>
+                  {/* Para qué instrumento se dibuja el diagrama: junto a él (antes, lejos, encima de la reproducción). */}
+                  <div className="seg seg-small video-diagram-kind" role="group" aria-label="Diagramas para">
+                    {CHORD_PLAYING_INSTRUMENTS.map((i) => (
+                      <button key={i.kind} className={chordView === i.kind ? 'active' : ''} onClick={() => setKind(i.kind)}>{i.label}</button>
+                    ))}
+                    <button className={chordView === 'bassGuide' ? 'active' : ''} onClick={() => setKind('bassGuide')} title="Raíz, quinta y octava de cada acorde en el bajo: lo que toca un bajista para acompañar">Bajo</button>
+                  </div>
                   <button className="icon-btn" onClick={toggleSide} title="Plegar este panel" aria-label="Plegar el panel de acordes">
                     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="m9 6 6 6-6 6" /></svg>
                   </button>
@@ -1398,18 +1640,6 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
 
           {/* Reproducción y para qué instrumento se dibujan los acordes: pegadas arriba al bajar. */}
           <div className="video-transport-dock">
-          {/* Para qué instrumento se dibujan los acordes: justo encima de la reproducción, siempre a mano. */}
-          {view !== 'sing' && (
-            <div className="video-instrument-bar" role="group" aria-label="Instrumento de los diagramas">
-              <span className="field-label">Acordes para</span>
-              <div className="seg seg-small">
-                {CHORD_PLAYING_INSTRUMENTS.map((i) => (
-                  <button key={i.kind} className={chordView === i.kind ? 'active' : ''} onClick={() => setKind(i.kind)}>{i.label}</button>
-                ))}
-                <button className={chordView === 'bassGuide' ? 'active' : ''} onClick={() => setKind('bassGuide')} title="Raíz, quinta y octava de cada acorde en el bajo: lo que toca un bajista para acompañar">Bajo (guía)</button>
-              </div>
-            </div>
-          )}
           {/* Reproducción: lo importante grande; lo demás, a mano pero discreto. */}
           <div className="video-transport">
             <button className="video-play-btn" onClick={() => void togglePlay()} disabled={!playerReady} aria-label={playing ? 'Pausa' : 'Reproducir'} title={playing ? 'Pausa' : 'Reproducir'}>
@@ -1462,18 +1692,8 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
           {/* Cantando, lo de abajo no se dibuja: sus partituras y tablaturas seguían a la canción en cada
               fotograma aunque no se vieran (medido: ~10 % de la CPU y tirones en el karaoke). */}
           {view !== 'sing' && (<>
-          {/* Todo lo demás, en pestañas: una cosa a la vez en vez de una página larguísima. */}
-          <div className="page-tabs" role="tablist" aria-label="Apartados de la canción">
-            {VIDEO_SECTIONS.map((s) => (
-              <button key={s.id} role="tab" aria-selected={section === s.id} className={`page-tab ${section === s.id ? 'active' : ''}`} onClick={() => chooseSection(s.id)}>
-                {s.label}
-                <small>{s.hint}</small>
-              </button>
-            ))}
-          </div>
-
           <SectionCardFlat.Provider value={true}>
-          {section === 'instruments' && hq?.available && open?.stems.some((st) => (st === 'bass' || st === 'guitar') && (!openPlan || needsNotes(openPlan, st))) && (
+          {vtab === 'scores' && hq?.available && open?.stems.some((st) => (st === 'bass' || st === 'guitar') && (!openPlan || needsNotes(openPlan, st))) && (
             <div className="hq-bar">
               {hq.state === 'done' ? (
                 <span>Bajo y guitarra en <b>alta calidad</b> (MuScriptor).</span>
@@ -1487,13 +1707,13 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
               )}
             </div>
           )}
-          {section === 'instruments' && (
+          {vtab === 'scores' && (
             analysis?.bars?.length && open ? (
               <VideoInstruments key={openId} songId={openId ?? undefined} analysis={analysis} stems={open.stems} notes={stemNotes} position={position} title={open.title} onSeek={seek}
                 onOpenTab={onOpenTabs ? openTab : undefined} onVoiceTab={onOpenTabs && analysis.melody.length ? melodyToTab : undefined}
                 scale={analysis.key ? keyScalePcs(chroma(analysis.key.tonic), analysis.key.mode === 'minor') : undefined}
                 onLoop={(start, end, label) => setLoop({ start, end, label })}
-                playing={playing} getPosition={getPosition} onTogglePlay={() => void togglePlay()}
+                playing={playing} getPosition={getPosition}
                 mixOf={(stem) => {
                   const l = levels[stem as StemId];
                   if (!l) return 'all';
@@ -1518,7 +1738,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
             )
           )}
 
-          {section === 'progression' && (
+          {vtab === 'chords' && (
             analysis ? (
               <div ref={playableRef}>
                 <PlayableProgression key={openId} segments={analysis.segments} bars={analysis.bars} bpm={analysis.bpm} position={position} kind={kind} onSeek={seek}
@@ -1539,7 +1759,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
             )
           )}
 
-          {section === 'stems' && (
+          {vtab === 'stems' && (
             <section className="section-card open flat">
               <div className="section-card-body">
                 <div className="video-stems">

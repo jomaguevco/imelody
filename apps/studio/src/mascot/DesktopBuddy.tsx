@@ -15,13 +15,13 @@
  * pasar el ratón, cada una dice qué hace. Se arrastra cogiéndolo. Las zonas vacías dejan pasar los clics.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { DrumDetector, TUNINGS, analyzeFrame, fromMidi, keyFromChroma, noteToString, parseChordSymbol, recommendedFrameSize, takeToMidiSafe, type FrameAnalysis, type ListenInstrument } from './desk/deps';
 import { SmoothPos } from '../components/SmoothBar';
 import { InstrumentChord, diagramKindOf } from '../components/InstrumentChord';
 import { useInstrumentInput } from '../useInstrumentInput';
 import { type SongResult, type SongSource, identifySong } from './desk/songId';
-import { DyliSlot } from './DyliSlot';
-import { getDyliHome, setDyliHome, useDyliHome } from './home';
+import { appContext, runDyliCommand, type VideoTabId } from './dyliCommands';
 import { pickWorkingAudioInput } from '@imelody/audio';
 import { Mascot } from './Mascot';
 import { setSoundMuted, soundMuted } from './sounds';
@@ -388,11 +388,14 @@ const ICONS = {
 
 /* ------------------------------------------------------------------ */
 
-export function DesktopBuddy() {
+/**
+ * Dyli con todas sus funciones. Dos sitios, nunca a la vez (17-nov, lo eligió el usuario):
+ * - `docked`: dentro de la app (abajo del menú lateral), mientras la app está abierta;
+ * - sin `docked`: la ventana flotante del escritorio, que solo se abre al cerrar la app.
+ */
+export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
   /** Menú desplegado (los círculos) y función abierta (su tarjeta). Por defecto: solo Dyli, sin halo. */
-  /* Dyli solo está en un sitio: aquí (escritorio) o en la app; donde no está, un huevo. */
-  const home = useDyliHome();
-  const awake = home === 'desk';
+  const awake = true;
   const [menu, setMenu] = useState(false);
   const [mode, setMode] = useState<Mode | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -465,6 +468,8 @@ export function DesktopBuddy() {
     if (idea.idea) parts.push(`última idea grabada: acordes ${idea.idea.chords.map((c) => c.symbol).join(' ') || 'ninguno'}; notas ${idea.idea.notes.slice(0, 16).map((n) => noteToString(fromMidi(n.midi))).join(' ') || 'ninguna'}`);
     const ps = practiceStats();
     parts.push(`práctica: racha ${ps.streak} días, hoy ${ps.todayMin} min`);
+    const app = appContext();
+    parts.push(app ? `app iMelody abierta — ${app}` : 'la app iMelody está cerrada (Dyli en el escritorio)');
     return parts.join('; ') + '.';
   };
   /* ---- ¿Qué canción es? (Shazam): escucha el PC y el micro a la vez y enseña portada, título y artista ---- */
@@ -575,6 +580,20 @@ export function DesktopBuddy() {
           : { no_reconocida: r.error },
       );
     }
+    if (name === 'open_video') {
+      const query = input.query;
+      const tab = input.tab;
+      if (typeof query !== 'string' || !query.trim()) throw new Error('query: el título');
+      if (typeof tab !== 'string' || !['chords', 'lyrics', 'sing', 'scores', 'stems'].includes(tab)) throw new Error('tab no válida');
+      return runDyliCommand({ kind: 'open_video', query, tab: tab as VideoTabId });
+    }
+    if (name === 'player') {
+      const action = input.action;
+      const value = typeof input.value === 'number' ? input.value : 0;
+      const stem = typeof input.stem === 'string' ? input.stem : 'none';
+      if (typeof action !== 'string') throw new Error('action no válida');
+      return runDyliCommand({ kind: 'player', action, value, stem });
+    }
     if (name === 'play_notes') {
       const midi = input.midi;
       const style = input.style;
@@ -601,8 +620,6 @@ export function DesktopBuddy() {
   const [voiceUi, setVoiceUi] = useState(false);
   const [bubbleUntil, setBubbleUntil] = useState(0);
   const startVoice = (first: { text?: string; hold?: boolean } = {}) => {
-    // Si le hablas estando en el huevo («Hola Dyli», mantenerlo pulsado, el atajo), el huevo se rompe y sale aquí.
-    if (getDyliHome() !== 'desk') setDyliHome('desk');
     touched.current = performance.now();
     setVoiceUi(true);
     setBubbleUntil(0);
@@ -706,8 +723,7 @@ export function DesktopBuddy() {
     () =>
       bridge()?.onHotkey?.((what) => {
         if (what === 'background') {
-          // Cerraste la ventana de la app con Dyli dentro: se muda solo al escritorio.
-          setDyliHome('desk');
+          // Cerraste la ventana de la app: Dyli sigue aquí, en el escritorio.
           touched.current = performance.now();
           mascot.react('excited', false);
           mascot.say('Sigo aquí contigo. Para salir del todo: icono de la bandeja → Salir.', 7000);
@@ -722,7 +738,6 @@ export function DesktopBuddy() {
           return;
         }
         if (what !== 'record') return;
-        setDyliHome('desk');
         touched.current = performance.now();
         setMenu(true);
         setMode('record');
@@ -833,7 +848,7 @@ export function DesktopBuddy() {
     const now = performance.now();
     if (now - mascot.cheerAt < 1800) return { mood: 'happy', lean: 0, level: 0, halo };
     // Reposando (sin menú ni nada en marcha) un rato: se duerme.
-    if (!menu && !running && now - touched.current > 20000) return { mood: 'sleep', lean: 0, level: 0, halo: 0 };
+    if (!docked && !menu && !running && now - touched.current > 20000) return { mood: 'sleep', lean: 0, level: 0, halo: 0 };
     return { mood: 'idle', lean: 0, level: 0, halo };
   };
 
@@ -841,6 +856,8 @@ export function DesktopBuddy() {
   const hitRef = useRef(false);
   const drag = useRef<{ x: number; y: number; moved: number; id: number; el: HTMLElement } | null>(null);
   useEffect(() => {
+    // Dentro de la app no hay ventana que atravesar.
+    if (docked) return undefined;
     const b = bridge();
     const onMove = (e: MouseEvent) => {
       const hit = !!drag.current || !!(e.target as Element | null)?.closest?.('[data-hit]');
@@ -941,7 +958,7 @@ export function DesktopBuddy() {
     { id: 'tune', icon: ICONS.tune, label: 'Afinar', desc: tuning.label, on: mode === 'tune' || input.listening, act: () => choose('tune') },
     { id: 'metro', icon: ICONS.metro, label: 'Metrónomo', desc: 'Marco el pulso y puedo subirlo poco a poco', on: mode === 'metro' || metro.running, act: () => choose('metro') },
     { id: 'practice', icon: ICONS.practice, label: 'Práctica', desc: 'Tu racha y juegos de oído', on: mode === 'practice', act: () => choose('practice') },
-    { id: 'app', icon: ICONS.app, label: 'Abrir iMelody', desc: 'Trae la app al frente', act: () => bridge()?.openApp() },
+    ...(docked ? [] : [{ id: 'app', icon: ICONS.app, label: 'Abrir iMelody', desc: 'Trae la app al frente', act: () => bridge()?.openApp() }]),
     {
       id: 'mute',
       icon: muted ? 'M11 5L6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6' : 'M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7',
@@ -949,7 +966,7 @@ export function DesktopBuddy() {
       desc: muted ? 'Vuelvo a piar' : 'Dejo de piar',
       act: toggleMute,
     },
-    { id: 'close', icon: ICONS.close, label: 'Guardar a Dyli', desc: 'Vuelvo desde la app o la bandeja', act: () => bridge()?.close() },
+    ...(docked ? [] : [{ id: 'close', icon: ICONS.close, label: 'Guardar a Dyli', desc: 'Vuelvo desde la app o la bandeja', act: () => bridge()?.close() }]),
   ];
   const tip = hover ? OPTIONS.find((o) => o.id === hover) : null;
 
@@ -997,9 +1014,7 @@ export function DesktopBuddy() {
         </div>
     ) : null;
 
-  return (
-    <div className="dyli-desk">
-      {!menu && (voiceUi || songCard) && (
+  const floatUi = !menu && (voiceUi || songCard) ? (
         <div className="dyli-float">
           {songCard}
           {voiceUi && (
@@ -1021,9 +1036,8 @@ export function DesktopBuddy() {
         </div>
           )}
         </div>
-      )}
-      {menu && songCard}
-      {menu && mode && (
+      ) : null;
+  const bubble = menu && mode ? (
         <div className="dyli-bubble" data-hit>
           {mode === 'talk' && (
             <>
@@ -1210,7 +1224,66 @@ export function DesktopBuddy() {
           )}
           {note && <p className="dyli-note-msg">{note}</p>}
         </div>
-      )}
+      ) : null;
+
+  // Estado de la app (procesado de vídeos, avisos) o lo que acaba de decir.
+  const status = mascot.current();
+  if (docked) {
+    const close = () => {
+      setMode(null);
+      setMenu(false);
+    };
+    const pick = (_id: string, act: () => void) => {
+      setMenu(true);
+      act();
+    };
+    return (
+      <div className="dyli-dock" role="complementary" aria-label="Dyli, tu asistente">
+        {(floatUi || (menu && songCard) || bubble) && createPortal(
+          <div className="dyli-dock-pop">
+            {floatUi}
+            {menu && songCard}
+            {bubble && (
+              <div className="dyli-dock-card">
+                <button className="dyli-dock-x icon-btn" onClick={close} aria-label="Cerrar" title="Cerrar">
+                  <Svg d={ICONS.close} />
+                </button>
+                {bubble}
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
+        <div className="dyli-dock-head">
+          <div className="dyli-dock-body" onPointerDown={onPointerDown} onPointerUp={onPointerUp} onClickCapture={onClickCapture}>
+            <Mascot size={58} getState={getState} onClick={() => (!keysReady ? pick('talk', () => choose('talk')) : voiceUi && (talk.conversing || talk.phase !== 'idle') ? toggleMenu() : startVoice())} title="Dyli: clic para hablarle (o mantén pulsado); Ctrl+Alt+D desde cualquier programa" />
+          </div>
+          <div className="dyli-dock-text">
+            <b>Dyli</b>
+            <span role="status" aria-live="polite">{flash ?? status?.text ?? (keysReady ? 'Tócame o di «Dyli» para pedirme algo.' : 'Pega tus claves en «Hablar» para hablarme.')}</span>
+            {!flash && status?.progress != null && (
+              <i className="pio-progress">
+                <b style={{ width: `${Math.round(Math.max(0, Math.min(1, status.progress)) * 100)}%` }} />
+              </i>
+            )}
+          </div>
+        </div>
+        <div className="dyli-dock-btns" role="toolbar" aria-label="Funciones de Dyli">
+          {OPTIONS.map((o) => (
+            <button key={o.id} className={`dyli-dock-btn ${o.on ? 'on' : ''}`} onClick={() => pick(o.id, o.act)} title={`${o.label}: ${o.desc}`} aria-label={o.label}>
+              <Svg d={o.icon} />
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="dyli-desk">
+      {floatUi}
+      {menu && songCard}
+      {bubble}
       {/* Escenario: Dyli abajo y sus opciones en media luna alrededor de la cabeza. */}
       <div className="dyli-stage">
         {tip && (
@@ -1251,9 +1324,7 @@ export function DesktopBuddy() {
           onPointerEnter={() => (touched.current = performance.now())}
           onClickCapture={onClickCapture}
         >
-          <DyliSlot awake={awake} size={84} eggScale={0.5} onEggClick={() => setDyliHome('desk')} eggTitle="Dyli está en la app: toca el huevo para traerlo aquí (o arrástralo para moverlo)">
-            <Mascot size={84} getState={getState} onClick={toggleMenu} title="Dyli: clic para ver qué puedo hacer; arrástrame para moverme" />
-          </DyliSlot>
+          <Mascot size={84} getState={getState} onClick={toggleMenu} title="Dyli: clic para ver qué puedo hacer; arrástrame para moverme" />
         </div>
       </div>
     </div>

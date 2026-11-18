@@ -17,6 +17,7 @@ Puedes actuar con tus herramientas: poner el metrónomo, abrir tus funciones (es
 Si te preguntan qué canción es, cuál suena, cómo se llama o de quién es, usa identify_song con source «auto» (escucha a la vez lo que suena en el PC y lo que capta el micrófono, y usa lo que funcione): no preguntes de dónde viene. Mientras escuchas, di algo muy corto («¡A ver, escucho!»). Si la reconoce, di el título y el artista (y si quieres el álbum o el año); la portada ya se ve en pantalla. Si no la reconoce, dilo y propón acercar el micro o subir el volumen.
 Si te piden su tono, sus acordes o su tempo y no está claro de dónde viene la música, pregunta primero: «¿Suena en tu PC o la escucho por el micrófono?». Con la respuesta, usa analyze_music.
 Cada mensaje del usuario llega con el estado actual de la app (tono de la canción que suena, acorde, afinación, racha de práctica…): úsalo para responder sobre «esta canción» o «lo que estoy tocando».
+También manejas la app iMelody: abrir un vídeo de la biblioteca del usuario en Acordes, Letra, Cantar (karaoke), Partituras o Pistas con open_video, y controlar el vídeo abierto con player (reproducir, pausar, ir a un segundo, subir o bajar el tono, la velocidad, repetir compases, quitar o dejar solo un instrumento). El estado de la app (vídeo abierto, pestaña, segundo, tono, velocidad) llega con cada mensaje. Si te piden una canción que no está en la biblioteca, dilo y propón pegar su enlace en Vídeos.
 Si no sabes algo o no puedes hacerlo, dilo con sencillez.`;
 
 const strictTool = (name, description, properties, required) => ({
@@ -47,6 +48,19 @@ const TOOLS = [
   strictTool('identify_song', 'Reconoce la canción que suena (como Shazam): escucha unos 9 segundos y devuelve el título, el artista, el álbum y el año, y enseña la portada en pantalla.', {
     source: { type: 'string', enum: ['auto', 'pc', 'mic'], description: 'auto: el PC y el micrófono a la vez, usa lo que funcione (lo normal); pc: solo lo que suena en el ordenador; mic: solo el micrófono' },
   }, ['source']),
+  strictTool('open_video', 'Abre un vídeo de la biblioteca de iMelody (Vídeos y canciones) en una pestaña. Busca por el título aproximado.', {
+    query: { type: 'string', description: 'Título o parte del título (artista o canción), como lo dijo el usuario' },
+    tab: { type: 'string', enum: ['chords', 'lyrics', 'sing', 'scores', 'stems'], description: 'chords: acordes y progresión; lyrics: letra con acordes; sing: karaoke; scores: partituras y tablaturas; stems: pistas por separado' },
+  }, ['query', 'tab']),
+  strictTool('player', 'Controla el vídeo abierto en iMelody.', {
+    action: {
+      type: 'string',
+      enum: ['play', 'pause', 'restart', 'seek', 'pitch', 'speed', 'loop', 'stop_loop', 'mute', 'solo', 'unmute_all', 'tab'],
+      description: 'play/pause/restart; seek: ir al segundo value; pitch: tono a value semitonos respecto al original (-7 a 7); speed: velocidad value (0.5 a 1); loop: repetir value compases desde el actual; stop_loop; mute: quitar el instrumento stem; solo: dejar solo stem; unmute_all: volver a oír todo; tab: cambiar de pestaña (value 0 acordes, 1 letra, 2 cantar, 3 partituras, 4 pistas)',
+    },
+    value: { type: 'number', description: 'El número que pide la acción (0 si no hace falta)' },
+    stem: { type: 'string', enum: ['none', 'vocals', 'drums', 'bass', 'guitar', 'piano', 'other'], description: 'Instrumento para mute/solo (none si no hace falta)' },
+  }, ['action', 'value', 'stem']),
   strictTool('play_notes', 'Toca notas para enseñar cómo suenan: un acorde, un arpegio, una escala o un intervalo.', {
     midi: { type: 'array', items: { type: 'integer' }, description: 'Notas MIDI (60 = Do central), de 1 a 16' },
     style: { type: 'string', enum: ['chord', 'arpeggio', 'sequence'], description: 'chord: todas a la vez; arpeggio: una tras otra y luego juntas; sequence: una tras otra (escalas, melodías)' },

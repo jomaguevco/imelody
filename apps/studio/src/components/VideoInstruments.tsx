@@ -559,18 +559,13 @@ export function VideoInstruments({
       title="Instrumentos de la canción"
       actions={
         <>
-          {onExportDaw && <button className="btn small" onClick={() => void exportDaw()} disabled={exporting?.startsWith('Preparando')} title="Carpeta con el MIDI (una pista por instrumento) y cada pista de audio separada en WAV">Exportar para FL Studio (MIDI + pistas WAV)</button>}
+          {onExportDaw && <button className="btn small" onClick={() => void exportDaw()} disabled={exporting?.startsWith('Preparando')} title="Carpeta con el MIDI (acordes, bajo, guitarras, piano, voz y batería en pistas distintas, con el tempo y los compases) y cada pista de audio en WAV. Todo empieza en el segundo 0: en FL Studio encajan arrastrándolas al principio de la Playlist.">Exportar para FL Studio (MIDI + pistas WAV)</button>}
           <button className={`btn small ${onExportDaw ? 'ghost' : ''}`} onClick={exportMidi} title="Un archivo .mid con una pista por instrumento">{onExportDaw ? 'Solo el MIDI' : 'MIDI multipista para FL Studio'}</button>
         </>
       }
     >
     <div className="video-instruments">
       {exporting && <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>{exporting}</p>}
-      <p className="muted" style={{ margin: '4px 0 8px', fontSize: 13 }}>
-        Cada instrumento sale de su pista separada. El MIDI lleva acordes, bajo, guitarras, piano, voz y batería en pistas
-        distintas, con el tempo y las barras de compás de la canción; las pistas WAV empiezan todas en el segundo 0, así
-        que en FL Studio encajan arrastrándolas al principio de la Playlist.
-      </p>
       {songInstruments && songInstruments.length > 0 && (
         <div className="song-instruments">
           <span className="field-label">Suenan además</span>
@@ -584,9 +579,6 @@ export function VideoInstruments({
             </span>
           ))}
         </div>
-      )}
-      {songInstruments && songInstruments.length === 0 && (
-        <p className="muted" style={{ fontSize: 13, margin: '0 0 8px' }}>No se reconoce ningún instrumento aparte de voz, batería, bajo, guitarra y piano.</p>
       )}
       <div className="explore-categories" role="tablist">
         {tabList.map((t) => (

@@ -736,21 +736,30 @@ export function SingPractice({
        La onda tarda ROPE_TRAVEL en llegar a la cola (más rápido que el desplazamiento de las barras, así se ve como
        un látigo y no como un rastro quieto); al sostener una nota la cuerda queda recta ese tiempo después. */
     const ROPE_TRAVEL = 0.9;
-    /** Suavizado de la altura que entra al látigo (s): redondea las ondas sin retrasar la bola. */
-    const ROPE_SMOOTH = 0.05;
-    const ropes = new Map<string, { y: Float64Array; hist: { t: number; y: number }[]; s: number }>();
+    /* 17-nov («lag en el látigo, algo raro en la punta, la onda no sale entera»): la altura entraba al látigo con un
+       suavizado propio de 50 ms y, para no separarse de la bola, el último 10 % se doblaba en RECTA hacia ella. Eso era
+       (1) un retraso extra de 50 ms entre la bola y todo el cuerpo (cada cresta ~40 px corrida) y (2) una palanca rígida
+       con esquina en la punta (el nodo junto a la bola, de media 4,5 px fuera de donde estuvo la bola). La bola ya es una
+       curva suave (dos muelles críticos con tope suave), así que el látigo repite SU trayectoria tal cual: la onda nace
+       en la bola y viaja entera hasta la cola. Medido (scratchpad rope.mjs): desvío en la punta 4,5 → 0 px. */
+    const ropes = new Map<string, { y: Float64Array; hist: { t: number; y: number }[] }>();
     /* 14-nov: `now` es la hora del fotograma (la de requestAnimationFrame, la misma que `dt`), no performance.now():
        esa cambia según lo que tarde el resto del dibujo, y como la onda corre ~1700 px/s, 2 ms de diferencia entre
        fotogramas la movían 3-4 px adelante y atrás: un temblor que se veía como «la onda no termina / se traba». */
     const stepRope = (key: string, head: number, dt: number, now: number) => {
       let r = ropes.get(key);
       if (!r) {
-        r = { y: new Float64Array(ROPE_N).fill(head), hist: [{ t: now - ROPE_TRAVEL - 0.1, y: head }], s: head };
+        r = { y: new Float64Array(ROPE_N).fill(head), hist: [{ t: now - ROPE_TRAVEL - 0.1, y: head }] };
         ropes.set(key, r);
       }
-      r.s += (head - r.s) * (1 - Math.exp(-Math.max(0, dt) / ROPE_SMOOTH));
-      r.hist.push({ t: now, y: r.s });
-      while (r.hist.length > 2 && r.hist[1]!.t < now - ROPE_TRAVEL - 0.1) r.hist.shift();
+      void dt;
+      const last = r.hist[r.hist.length - 1]!;
+      if (now > last.t) r.hist.push({ t: now, y: head });
+      else last.y = head;
+      // Se recorta por bloques (shift uno a uno movía ~110 elementos por fotograma).
+      let cut = 0;
+      while (cut < r.hist.length - 2 && r.hist[cut + 1]!.t < now - ROPE_TRAVEL - 0.1) cut++;
+      if (cut > 32) r.hist.splice(0, cut);
       // Altura de la bola (suavizada) en el instante `when`, interpolada en el historial.
       const H = r.hist;
       let j = H.length - 1;
@@ -766,8 +775,7 @@ export function SingPractice({
       const n = ROPE_N;
       for (let i = n - 1; i >= 0; i--) {
         const u = (n - 1 - i) / (n - 1); // 0 en la bola, 1 en la cola
-        // Pegado a la bola se funde con su altura exacta (sin escalón entre la bola y el suavizado).
-        r.y[i] = at(now - u * ROPE_TRAVEL) + (head - r.s) * Math.max(0, 1 - u / 0.1);
+        r.y[i] = at(now - u * ROPE_TRAVEL);
       }
       return r;
     };
