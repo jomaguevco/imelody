@@ -34,6 +34,7 @@ export * from './score/xml.js';
 export * from './score/musicxml.js';
 export * from './score/analysis.js';
 export * from './score/follower.js';
+export * from './score/perform.js';
 export * from './tab/tab.js';
 export * from './tab/exercises.js';
 export * from './songs/songbook.js';

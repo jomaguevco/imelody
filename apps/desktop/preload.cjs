@@ -20,7 +20,23 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
     openApp: (tab) => ipcRenderer.send('buddy:open-app', tab),
     interactive: (on) => ipcRenderer.send('buddy:interactive', !!on),
     move: (dx, dy) => ipcRenderer.send('buddy:move', dx, dy),
+    setPos: (x, y) => ipcRenderer.send('buddy:setpos', x, y),
+    driftInfo: () => ipcRenderer.invoke('buddy:drift-info'),
     clipboardUrl: () => ipcRenderer.invoke('buddy:clipboard'),
+    // Viaje entre el escritorio y la app (18-nov).
+    inApp: (on) => ipcRenderer.send('buddy:in-app', !!on),
+    onAppFront: (fn) => {
+      const listener = (_e, isFront, slot) => fn(!!isFront, slot || null);
+      ipcRenderer.on('buddy:app-front', listener);
+      return () => ipcRenderer.removeListener('buddy:app-front', listener);
+    },
+    // Desde la app: dónde está el sitio de Dyli en la barra y si Dyli está ahí.
+    reportSlot: (rect) => ipcRenderer.send('app:dyli-slot', rect),
+    onHere: (fn) => {
+      const listener = (_e, here) => fn(!!here);
+      ipcRenderer.on('app:dyli-here', listener);
+      return () => ipcRenderer.removeListener('app:dyli-here', listener);
+    },
     onHotkey: (fn) => {
       const listener = (_e, what) => fn(what);
       ipcRenderer.on('buddy:hotkey', listener);
@@ -56,11 +72,6 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
     transcribe: (bytes) => ipcRenderer.invoke('assistant:transcribe', bytes),
     warmEar: () => ipcRenderer.invoke('assistant:warm-ear'),
     identifySong: (wavs) => ipcRenderer.invoke('assistant:identify-song', wavs),
-  },
-  // Publicación automática de seguridad del repositorio (ver publishing.cjs).
-  publish: {
-    status: () => ipcRenderer.invoke('publish:status'),
-    setCancelled: (cancelled) => ipcRenderer.invoke('publish:set-cancelled', !!cancelled),
   },
   // Micrófonos móviles («Dyli Mic»): la sala con código y el audio de cada móvil.
   phonemic: {
@@ -124,6 +135,7 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
     beats: (id) => ipcRenderer.invoke('media:beats', id),
     instruments: (id, background) => ipcRenderer.invoke('media:instruments', id, !!background),
     videoTab: (id) => ipcRenderer.invoke('media:video-tab', id),
+    plays: (id) => ipcRenderer.invoke('media:plays', id),
     analysis: (id) => ipcRenderer.invoke('media:analysis', id),
     saveAnalysis: (id, data) => ipcRenderer.invoke('media:save-analysis', id, data),
     savedNotes: (id, name) => ipcRenderer.invoke('media:saved-notes', id, name),

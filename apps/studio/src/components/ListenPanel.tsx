@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SECTION_INSTRUMENT, useMyInstrument } from '../myInstrument';
 import {
   type Chord,
   type ChordCandidate,
@@ -576,7 +577,19 @@ export function ListenPanel({
       setMelodyMode(false);
       setStudy(null);
     }
-  };
+  };  // «Yo toco» cambia lo que se escucha (Tocar libre).
+  const [myInst] = useMyInstrument();
+  const firstInst = useRef(true);
+  useEffect(() => {
+    if (firstInst.current) {
+      firstInst.current = false;
+      return;
+    }
+    const want = SECTION_INSTRUMENT[myInst].listen as ListenInstrument | undefined;
+    if (want && want !== instrumentRef.current) changeInstrument(want);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myInst]);
+
 
   const changeChordSet = (value: ChordSet) => {
     setChordSet(value);

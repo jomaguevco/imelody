@@ -1,85 +1,67 @@
 /**
- * Retratos quietos de Dyli en 3D: el MISMO motor que la mascota animada (mascotGL), pintado una sola vez en un
- * lienzo y copiado a una imagen. Sirve para el logo de la app y para las «estampas» del karaoke (Dyli contento,
- * triste, sorprendido…), que cuestan cero fotogramas mientras cantas.
+ * Retratos quietos de Dyli (desde el 18-nov, el orbe sonoro): el MISMO motor que el orbe animado (orbGL), pintado una
+ * sola vez en un lienzo y copiado a una imagen. Sirve para las «estampas» del karaoke (contento, triste, sorprendido…),
+ * que cuestan cero fotogramas mientras cantas. Sin cara: cada pose es color, brillo y forma de las ondas.
  *
  * Un solo lienzo WebGL compartido para todos los retratos (crear un contexto por imagen agotaba el límite del
- * navegador). Se pinta al doble y se reduce a la mitad por pasos: bordes suaves, sin dientes de sierra.
+ * navegador). Se pinta al doble y se reduce a la mitad por pasos: bordes suaves.
  */
-import { createMascotGL, type MascotGL, type MascotGLParams } from './mascotGL';
-import { mascotPortrait } from './Mascot';
+import { EYES_REST, createOrbGL, restingOrb, type OrbGL, type OrbParams } from './orbGL';
+import { SKIN_PALETTE, getDyliSkin } from './skin';
 
 export type DyliPose = 'calm' | 'happy' | 'laugh' | 'sad' | 'cry' | 'wow';
 
-let shared: { canvas: HTMLCanvasElement; gl: MascotGL } | null | undefined;
+let shared: { canvas: HTMLCanvasElement; gl: OrbGL } | null | undefined;
 
-function engine(): { canvas: HTMLCanvasElement; gl: MascotGL } | null {
+function engine(): { canvas: HTMLCanvasElement; gl: OrbGL } | null {
   if (shared !== undefined) return shared;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 64;
-  const gl = createMascotGL(canvas);
+  const gl = createOrbGL(canvas, true);
   shared = gl ? { canvas, gl } : null;
   return shared;
 }
 
-/** Cara y gesto de cada pose (los mismos valores que usa la mascota en esas emociones). */
-function poseParams(pose: DyliPose): Partial<MascotGLParams> {
+/** Cada pose: las mismas luces que usa el orbe en esa emoción. */
+function poseParams(pose: DyliPose): Partial<OrbParams> {
   switch (pose) {
     case 'happy':
-      return { eyeStyle: [1, 1], happy: 1, beakOpen: 0.35, crestAngle: -0.15, brow: 0 };
+      return { wave: 0.42, glow: 0.35, time: 0.6, eyes: { ...EYES_REST, happy: 1 } };
     case 'laugh':
-      return { eyeStyle: [1, 1], happy: 1, beakOpen: 0.75, crestAngle: -0.3, roll: -0.08, sx: 1.04, sy: 0.96 };
+      return { wave: 0.7, glow: 0.6, tint: [1, 0.86, 0.5], tintAmt: 0.3, time: 1.3, waveSpeed: 5, sx: 1.04, sy: 0.96, eyes: { ...EYES_REST, talk: 1 } };
     case 'sad':
-      return { eyeStyle: [0, 0], eyeVS: [0.8, 0.8], sad: 1, browKind: 1, brow: 1, crestAngle: 0.55, tilt: 0.12, sx: 1.04, sy: 0.95 };
+      return { wave: 0.1, tint: [0.42, 0.58, 1], tintAmt: 0.45, dim: 0.3, eyes: { ...EYES_REST, lid: -1, lidAmt: 0.35, ly: -0.55 } };
     case 'cry':
-      return { eyeStyle: [3, 3], sad: 1, browKind: 1, brow: 1, beakOpen: 0.18, crestAngle: 0.7, tilt: 0.14, mood: [0, 1, 0.35], sx: 1.04, sy: 0.95 };
+      return { wave: 0.08, tint: [0.42, 0.58, 1], tintAmt: 0.6, dim: 0.4, eyes: { ...EYES_REST, lid: -1, lidAmt: 0.5, ly: -0.6, open: 0.6 } };
     case 'wow':
-      return { eyeStyle: [2, 2], eyeBig: [1.2, 1.2], beakOpen: 0.8, browKind: 0, brow: 1, crestAngle: 0.1, sx: 0.97, sy: 1.03 };
+      return { wave: 0.3, glow: 1, ripple: 0.35, time: 2.1, sx: 1.03, sy: 1.03, eyes: { ...EYES_REST, size: 1.28 } };
     default:
       return {};
   }
 }
 
-/**
- * Dyli quieto, fondo transparente, cuerpo casi a todo el lienzo (con la cresta dentro). `size` en píxeles reales.
- * Si no hay WebGL 2, el retrato 2D de siempre.
- */
-export function dyliPicture(size: number, pose: DyliPose = 'calm'): HTMLCanvasElement {
+/** El orbe quieto, fondo transparente. `size` en píxeles reales. */
+export function dyliPicture(size: number, pose: DyliPose = 'calm', extra?: Partial<OrbParams>): HTMLCanvasElement {
   const e = engine();
-  if (!e) return mascotPortrait(size);
-  // Al menos 256 px de trabajo (los iconos de 16 px salen de reducir uno grande, no de pintar uno diminuto).
   let W = Math.max(256, size) * 2;
+  if (!e) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const g = c.getContext('2d')!;
+    const r = size * 0.36;
+    const grad = g.createRadialGradient(size * 0.42, size * 0.4, 1, size / 2, size / 2, r);
+    grad.addColorStop(0, '#3a3836');
+    grad.addColorStop(0.85, '#141312');
+    grad.addColorStop(1, '#d9d2f2');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(size / 2, size / 2, r, 0, Math.PI * 2);
+    g.fill();
+    return c;
+  }
   e.canvas.width = e.canvas.height = W;
-  const R = W * 0.355;
-  e.gl.render({
-    size: W,
-    cx: W * 0.5,
-    cy: W * 0.605,
-    R,
-    time: 0,
-    sx: 1,
-    sy: 1,
-    turn: 0,
-    tilt: 0,
-    eyeStyle: [0, 0],
-    eyeVS: [1, 1],
-    eyeBig: [1, 1],
-    eyeH: 1,
-    blink: 0,
-    sad: 0,
-    happy: 0,
-    roll: 0,
-    beakOpen: 0,
-    crestAngle: 0,
-    crestLag: 0,
-    aura: 0,
-    groundY: W * 2,
-    shadowScale: 1,
-    shadowAlpha: 0,
-    browKind: 2,
-    brow: 0,
-    ...poseParams(pose),
-  });
+  // Algo más grande que en vivo (las estampas no necesitan tanto halo).
+  e.gl.render({ ...restingOrb(W, SKIN_PALETTE[getDyliSkin()]), R: W * 0.36, waveSpeed: 1, ...poseParams(pose), ...(extra ?? {}) });
   // Copiar en el mismo instante (el lienzo WebGL se borra después de mostrarse) y reducir a la mitad por pasos.
   let src: HTMLCanvasElement = e.canvas;
   while (W / 2 >= size) {
@@ -100,10 +82,34 @@ export function dyliPicture(size: number, pose: DyliPose = 'calm'): HTMLCanvasEl
   return out;
 }
 
+/**
+ * Dyli como bola del karaoke (19-nov, elegido por el usuario: «Dyli es la bola; la onda es su estela líquida»).
+ * Fotogramas pintados UNA vez (el karaoke solo copia imágenes: cero coste de GPU por fotograma):
+ * quieto (sin cantar), cantando (los ojos se vuelven onda, 6 fases) y acertando (onda + brillo menta, 6 fases).
+ */
+export interface DyliBallFrames { calm: HTMLCanvasElement; sing: HTMLCanvasElement[]; hit: HTMLCanvasElement[]; blink: HTMLCanvasElement }
+const ballCache = new Map<string, DyliBallFrames>();
+export function dyliBallFrames(size: number): DyliBallFrames {
+  const k = `${getDyliSkin()}:${size}`;
+  let f = ballCache.get(k);
+  if (f) return f;
+  const phases = [0, 1, 2, 3, 4, 5].map((i) => 0.4 + i * 0.21);
+  const sing = phases.map((time) => dyliPicture(size, 'calm', { time, waveSpeed: 5, wave: 0.75, glow: 0.25, eyes: { ...EYES_REST, talk: 1 } }));
+  const hit = phases.map((time) => dyliPicture(size, 'calm', { time, waveSpeed: 5, wave: 0.9, glow: 0.8, tint: [0.5, 1, 0.8], tintAmt: 0.35, eyes: { ...EYES_REST, talk: 1 } }));
+  f = {
+    calm: dyliPicture(size, 'calm', { eyes: { ...EYES_REST } }),
+    blink: dyliPicture(size, 'calm', { eyes: { ...EYES_REST, open: 0.08 } }),
+    sing,
+    hit,
+  };
+  ballCache.set(k, f);
+  return f;
+}
+
 const cache = new Map<string, string>();
 /** La misma imagen como URL (para <img>), guardada: cada pose se pinta una vez por tamaño. */
 export function dyliPictureURL(size: number, pose: DyliPose): string {
-  const k = `${size}:${pose}`;
+  const k = `${getDyliSkin()}:${size}:${pose}`;
   let url = cache.get(k);
   if (!url) {
     url = dyliPicture(size, pose).toDataURL('image/png');
@@ -112,8 +118,7 @@ export function dyliPictureURL(size: number, pose: DyliPose): string {
   return url;
 }
 
-// Diagnóstico (solo con «imelody.debug» = 1): el retrato en PNG, para generar el logo (apps/desktop/scripts/
-// logo-from-mascot.mjs) y revisar las poses del karaoke.
+// Diagnóstico (solo con «imelody.debug» = 1): el retrato en PNG, para revisar las poses del karaoke.
 try {
   if (localStorage.getItem('imelody.debug') === '1')
     (window as unknown as { __mascotPortrait?: (n: number, pose?: DyliPose) => string }).__mascotPortrait = (n, pose = 'calm') => dyliPicture(n, pose).toDataURL('image/png');

@@ -7,10 +7,12 @@
  * pasa a texto Whisper en el proceso principal. Nada sale a internet hasta que dices su nombre. Se pausa mientras
  * Dyli escucha, piensa o habla, y mientras usa el micro para otra cosa (afinar, grabar una idea).
  */
+import { afterStartup } from '../../startup';
 import { useEffect, useRef, useState } from 'react';
 import { encodePcm16Wav, pickWorkingAudioInput } from '@imelody/audio';
 import { estimatePitch } from '@imelody/core';
 import { karaokeSinging } from '../karaokeSignal';
+import { mascot } from '../store';
 import { OwnVoiceTrack, isHallucination, pcReference } from './ownVoice';
 import { useDeviceChanges } from '../../useDeviceChanges';
 import { assistantBridge } from './useAssistant';
@@ -46,21 +48,33 @@ function edits(a: string, b: string): number {
 const FORMS = ['dyli', 'dili', 'daily', 'deli', 'dilly', 'dylie'];
 
 /** Saludos con los que se llama a Dyli: «Hola, Dyli», «Hey Dyli», «Oye Dyli» (solo su nombre ya no basta). */
-const GREET = ['hola', 'ola', 'hey', 'hei', 'oye', 'ey', 'hello'];
+const GREET = ['hola', 'ola', 'hey', 'hei', 'oye', 'ey', 'hello', 'oiga', 'buenas', 'eh', 'ei', 'hi', 'mira', 'escucha', 'escuchame'];
+/** Lo que se le dice DESPUÉS del nombre para llamarle (18-nov: «Dyli, escúchame», «Dyli mira»…). */
+const CALL = ['escuchame', 'escucha', 'mira', 'oye', 'ayudame', 'ayuda', 'ven', 'despierta', 'dime', 'atento', 'aqui', 'hola'];
 
 /**
  * Si el texto llama a Dyli («Hola, Dyli…»), lo que viene después de su nombre (puede ser ''); si no, null.
- * Hace falta el saludo delante: con solo «Dyli» se despertaba sin que le llamaras (el usuario lo pidió así).
+ * Hace falta el saludo delante: con «Dyli» dentro de una frase se despertaba sin que le llamaras (el usuario lo pidió
+ * así). Excepción: el nombre solo, como única palabra.
  */
 export function afterName(text: string): string | null {
   const words = text.split(/[\s,.!¡?¿:;-]+/).filter(Boolean);
   const norm = (w: string) => w.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  // Solo su nombre, sin nada más («¡Dyli!»): también le llama (el panel decía «di Dyli» y así no respondía). En una
+  // conversación su nombre casi nunca va solo, así que no se despierta sin querer.
+  if (words.length === 1 && (NAME.test(norm(words[0]!)) || FORMS.includes(norm(words[0]!)))) return '';
   for (let k = 1; k < Math.min(4, words.length); k++) {
     const g = norm(words[k - 1]!);
     const w = norm(words[k]!);
     // Su nombre exacto (o como lo escribe Whisper) o a una letra de diferencia («Dilli», «Diley»…).
     const isName = NAME.test(w) || (w.length >= 3 && w.length <= 6 && FORMS.some((f) => edits(w, f) <= 1));
     if (GREET.includes(g) && isName) return words.slice(k + 1).join(' ').trim();
+  }
+  // «Dyli, escúchame» / «Dyli mira…»: su nombre al principio seguido de una llamada.
+  for (let k = 0; k < Math.min(2, words.length - 1); k++) {
+    const w = norm(words[k]!);
+    const isName = NAME.test(w) || (w.length >= 3 && w.length <= 6 && FORMS.some((f) => edits(w, f) <= 1));
+    if (isName && CALL.includes(norm(words[k + 1]!))) return words.slice(k + 2).join(' ').trim();
   }
   return null;
 }
@@ -81,6 +95,9 @@ export function useWakeWord(enabled: boolean, paused: boolean, onWake: (rest: st
     let ctx: AudioContext | null = null;
     void (async () => {
       try {
+        // Esperar a que acabe la pantalla de carga: abrir el micro y la captura del PC la congelaba ~0,5 s.
+        await afterStartup();
+        if (stopped) return;
         let deviceId: string | undefined;
         try {
           // Sin la interfaz conectada, el micro predeterminado; al enchufarla o quitarla se vuelve a abrir (deviceGen).
@@ -242,44 +259,7 @@ export function useWakeWord(enabled: boolean, paused: boolean, onWake: (rest: st
   return { listening };
 }
 
-/** El sonido de «te escucho» (como el de Siri, pero de Dyli): dos notas de campanita que suben y un pío. */
-let chimeCtx: AudioContext | null = null;
+/** El sonido de «te escucho»: tres notas que suben (Sol-Do-Mi) con el paquete de sonido elegido (ver soundPack.ts). */
 export function wakeChime(): void {
-  chimeCtx ??= new AudioContext();
-  const c = chimeCtx;
-  void c.resume();
-  const t0 = c.currentTime + 0.02;
-  const bell = (f: number, at: number, dur: number, vol: number) => {
-    const g = c.createGain();
-    g.gain.setValueAtTime(0, at);
-    g.gain.linearRampToValueAtTime(vol, at + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0006, at + dur);
-    g.connect(c.destination);
-    for (const [m, a] of [[1, 1], [2.01, 0.18], [3.02, 0.06]] as [number, number][]) {
-      const o = c.createOscillator();
-      o.type = 'sine';
-      o.frequency.value = f * m;
-      const og = c.createGain();
-      og.gain.value = a;
-      o.connect(og).connect(g);
-      o.start(at);
-      o.stop(at + dur + 0.05);
-    }
-  };
-  // «Te escucho»: tres campanitas que suben (Sol-Do-Mi, un acorde mayor abierto) y quedan sonando juntas.
-  bell(783.99, t0, 0.9, 0.12); // Sol5
-  bell(1046.5, t0 + 0.08, 0.9, 0.12); // Do6
-  bell(1318.5, t0 + 0.16, 1.1, 0.14); // Mi6
-  // Un pío corto que canta la nota de arriba (Sol7), la firma de Dyli.
-  const o = c.createOscillator();
-  const g = c.createGain();
-  o.type = 'sine';
-  o.frequency.setValueAtTime(2350, t0 + 0.26);
-  o.frequency.exponentialRampToValueAtTime(3136, t0 + 0.31);
-  g.gain.setValueAtTime(0, t0 + 0.26);
-  g.gain.linearRampToValueAtTime(0.05, t0 + 0.275);
-  g.gain.exponentialRampToValueAtTime(0.0006, t0 + 0.37);
-  o.connect(g).connect(c.destination);
-  o.start(t0 + 0.26);
-  o.stop(t0 + 0.39);
+  mascot.sound('wake');
 }

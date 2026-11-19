@@ -14,6 +14,10 @@
  * Reposa solo (sin halo, y si lo dejas un rato se duerme). Un clic despliega sus opciones en media luna; al
  * pasar el ratón, cada una dice qué hace. Se arrastra cogiéndolo. Las zonas vacías dejan pasar los clics.
  */
+import { type DyliSkin, DYLI_SKINS, getDyliSkin, onDyliSkin, setDyliSkin } from './skin';
+import { afterStartup } from '../startup';
+import { dropsState, setDrops } from './drops';
+import { SOUND_PACKS, type SoundPackId, getSoundPack, onSoundPack, setSoundPack } from './soundPack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DrumDetector, TUNINGS, analyzeFrame, fromMidi, keyFromChroma, noteToString, parseChordSymbol, recommendedFrameSize, takeToMidiSafe, type FrameAnalysis, type ListenInstrument } from './desk/deps';
@@ -33,8 +37,11 @@ import { useAssistant } from './desk/useAssistant';
 import { TalkCard } from './desk/TalkCard';
 import { storeWakeEnabled, useWakeWord, wakeChime, wakeEnabledStored } from './desk/useWakeWord';
 import { playNotes } from './desk/synth';
+import { dragDyli, releaseDyli, summonDyli, useDrift, winMotion } from './desk/useDrift';
+import { useActivities } from './desk/activities';
+import { captureSystemAudio } from '../pcAudio';
 
-type Mode = 'talk' | 'hear' | 'tune' | 'metro' | 'record' | 'practice';
+type Mode = 'talk' | 'hear' | 'tune' | 'metro' | 'record' | 'practice' | 'skin';
 
 interface BuddyBridge {
   close(): void;
@@ -51,6 +58,8 @@ interface DeskBridge {
   openInFlStudio?(bytes: Uint8Array, name: string): Promise<{ ok: boolean; message: string }>;
   media?: { addUrl(url: string): Promise<unknown>; addRecording?(bytes: Uint8Array, title: string): Promise<unknown> };
 }
+/** Dónde van las utilidades (px desde el centro de Dyli, y abajo): arriba, a los lados del arco de opciones. */
+const UTIL_POS = { app: { x: -136, y: -64 }, mute: { x: 136, y: -112 }, close: { x: 136, y: -64 } } as const;
 const desk = (): DeskBridge | null => (window as unknown as { imelodyDesktop?: DeskBridge }).imelodyDesktop ?? null;
 const bridge = (): BuddyBridge | null => desk()?.buddy ?? null;
 
@@ -156,7 +165,7 @@ function usePcSound() {
         display = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
       } else {
         // En la app de escritorio, «loopback» = todo lo que suena en el PC (la imagen se descarta al momento).
-        display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        display = await captureSystemAudio();
         for (const t of display.getVideoTracks()) t.stop();
       }
       const tracks = display.getAudioTracks();
@@ -398,12 +407,55 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
   const awake = true;
   const [menu, setMenu] = useState(false);
   const [mode, setMode] = useState<Mode | null>(null);
+  const [skin, setSkin] = useState<DyliSkin>(getDyliSkin);
+  useEffect(() => onDyliSkin(() => setSkin(getDyliSkin())), []);
+  const [pack, setPack] = useState<SoundPackId>(getSoundPack);
+  useEffect(() => onSoundPack(() => setPack(getSoundPack())), []);
   const [hover, setHover] = useState<string | null>(null);
+  // ---- Dyli en la barra de arriba de la app (docked) ----
+  const topRef = useRef<HTMLDivElement>(null);
+  const topOrbRef = useRef<HTMLDivElement>(null);
+  const hereBridge = (window as unknown as { imelodyDesktop?: { buddy?: { onHere?: (fn: (h: boolean) => void) => () => void; reportSlot?: (r: { x: number; y: number; w: number; h: number }) => void } } }).imelodyDesktop?.buddy;
+  // En la app de escritorio, Dyli solo está aquí cuando llega desde el escritorio; en el navegador, siempre.
+  const [topHere, setTopHere] = useState(() => !(docked && hereBridge?.onHere));
+  const [yieldLeft, setYieldLeft] = useState(false);
+  const [popLeft, setPopLeft] = useState(200);
+  useEffect(() => {
+    if (!docked || !hereBridge?.onHere) return undefined;
+    return hereBridge.onHere((h) => {
+      setTopHere(h);
+      winMotion.hidden = !h; // fuera de aquí, el orbe de la barra no pinta (no gasta)
+      if (!h) { setMenu(false); setMode(null); }
+    });
+  }, [docked]);
+  useEffect(() => {
+    if (!docked) return undefined;
+    winMotion.hidden = !topHere;
+    // Dónde está su sitio (para que el Dyli del escritorio llegue justo ahí) y si algo lo tapa (se aparta).
+    const tick = () => {
+      const el = topOrbRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width) hereBridge?.reportSlot?.({ x: r.left, y: r.top, w: r.width, h: r.height });
+      setPopLeft(Math.max(12, Math.round(r.left - 8)));
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const covered = !!top && !topRef.current?.contains(top) && !top.closest('.topbar');
+      setYieldLeft((y) => (y === covered ? y : covered));
+    };
+    tick();
+    const id = window.setInterval(tick, 400);
+    window.addEventListener('resize', tick);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('resize', tick);
+    };
+  }, [docked, topHere]);
   const [muted, setMuted] = useState(soundMuted);
   const [note, setNote] = useState<string | null>(null);
   const [, setTick] = useState(0);
   const pc = usePcSound();
   const metro = useMetronome();
+  // Pasea por el escritorio como una gota (solo en la ventana flotante; quieto con el panel abierto).
   /** Último momento en que le hiciste caso (clic o ratón encima): si pasa un rato sin nada, se duerme. */
   const touched = useRef(performance.now());
 
@@ -606,6 +658,16 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
     throw new Error(`Herramienta desconocida: ${name}`);
   };
   const talk = useAssistant(contextText, runTool);
+  // Para las pruebas (solo con «imelody.debug» = 1): preguntarle por texto y ver en qué fase está.
+  try {
+    if (localStorage.getItem('imelody.debug') === '1')
+      Object.assign(window as unknown as Record<string, unknown>, {
+        __dyliAsk: (q: string) => talk.ask(q),
+        __dyliTalk: () => ({ phase: talk.phase, error: talk.error, reply: talk.reply, heard: talk.heard, speaking: mascot.speaking }),
+      });
+  } catch {
+    /* sin almacenamiento */
+  }
 
   // «¡Dyli!»: el micro atento a su nombre (en tu PC). Pausado mientras ya escucha, piensa o habla, o si el micro
   // está en otra cosa (afinar, grabar una idea).
@@ -625,7 +687,10 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
     setBubbleUntil(0);
     void talk.converse(first).finally(() => setBubbleUntil(performance.now() + 6000));
   };
-  const wake = useWakeWord(wakeOn && keysReady, talk.phase !== 'idle' || talk.conversing || input.listening || idea.recording, (rest) => {
+  // La voz la escucha solo el Dyli de la capa del escritorio (siempre abierta): dos oídos a la vez contestarían dos veces.
+  const wake = useWakeWord(!docked && wakeOn && keysReady, talk.phase !== 'idle' || talk.conversing || input.listening || idea.recording, (rest) => {
+    // Con la app delante, sale a la capa (por encima de todo) para que lo veas.
+    summonDyli();
     wakeChime();
     mascot.react('excited', false);
     // «Dyli, pon el metrónomo a 90»: la pregunta ya venía con su nombre.
@@ -633,6 +698,20 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
     if (words >= 2) startVoice({ text: rest });
     else window.setTimeout(() => startVoice(), 280);
   });
+  // Paseo, reposo sobre la barra de tareas y viaje a la app (solo en la capa del escritorio).
+  useDrift(menu || mode !== null, voiceUi || talk.conversing || talk.phase !== 'idle');
+  // Vida propia: lee con gafas, canta, toca la guitarra… cuando nadie le pide nada (desk/activities.tsx).
+  useActivities(!docked, menu || mode !== null || voiceUi || talk.conversing || talk.phase !== 'idle', () => mascot.sound('think'));
+  // Saludo con su sonido al abrir (después de la pantalla de carga; en la flotante, al aparecer).
+  useEffect(() => {
+    let off = false;
+    void afterStartup().then(() => {
+      if (!off) mascot.cheer(undefined, 'happy');
+    });
+    return () => {
+      off = true;
+    };
+  }, []);
   // La viñeta se va sola unos segundos después de terminar la conversación.
   useEffect(() => {
     if (!bubbleUntil) return undefined;
@@ -692,14 +771,18 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
     if (m !== 'tune' && input.listening) input.stop();
     if (m !== 'metro' && m !== 'practice' && metro.running) metro.stop();
     setNote(null);
+    // Al abrir una opción, su «¿sí?» (al cerrarla, nada).
+    if (m !== mode) mascot.sound('pip');
     setMode(m === mode ? null : m);
   };
   const toggleMenu = () => {
     touched.current = performance.now();
     // Como con Siri: tocar a Dyli mientras te escucha, piensa o habla le corta (y termina la conversación).
+    // 18-nov: «cuando habla no lo puedo seleccionar»: tocarle mientras habla le calla y abre sus opciones.
     if (voiceUi && (talk.conversing || talk.phase !== 'idle')) {
       talk.endConversation();
       setVoiceUi(false);
+      setMenu(true);
       return;
     }
     setVoiceUi(false);
@@ -732,12 +815,14 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
         if (what === 'talk') {
           if (talkRef.current.conversing) talkRef.current.endConversation();
           else {
+            summonDyli();
             wakeChime();
             startVoiceRef.current();
           }
           return;
         }
         if (what !== 'record') return;
+        summonDyli();
         touched.current = performance.now();
         setMenu(true);
         setMode('record');
@@ -860,7 +945,7 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
     if (docked) return undefined;
     const b = bridge();
     const onMove = (e: MouseEvent) => {
-      const hit = !!drag.current || !!(e.target as Element | null)?.closest?.('[data-hit]');
+      const hit = !winMotion.hidden && (!!drag.current || !!(e.target as Element | null)?.closest?.('[data-hit]'));
       if (hit !== hitRef.current) {
         hitRef.current = hit;
         b?.interactive(hit);
@@ -924,12 +1009,14 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
     if (d.moved > 4 && !holding.current) {
       window.clearTimeout(holdTimer.current);
       if (!d.el.hasPointerCapture(d.id)) d.el.setPointerCapture(d.id);
-      bridge()?.move(dx, dy);
+      if (docked) return;
+      dragDyli(dx, dy);
     }
   };
   const dragged = useRef(false);
   const onPointerUp = () => {
     window.clearTimeout(holdTimer.current);
+    if (!docked) releaseDyli();
     // Al soltar tras mantenerlo pulsado: termina de escucharte (y no cuenta como clic).
     dragged.current = (drag.current?.moved ?? 0) > 4 || holding.current;
     if (holding.current) {
@@ -958,17 +1045,68 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
     { id: 'tune', icon: ICONS.tune, label: 'Afinar', desc: tuning.label, on: mode === 'tune' || input.listening, act: () => choose('tune') },
     { id: 'metro', icon: ICONS.metro, label: 'Metrónomo', desc: 'Marco el pulso y puedo subirlo poco a poco', on: mode === 'metro' || metro.running, act: () => choose('metro') },
     { id: 'practice', icon: ICONS.practice, label: 'Práctica', desc: 'Tu racha y juegos de oído', on: mode === 'practice', act: () => choose('practice') },
+    { id: 'skin', icon: 'M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z', label: 'Personalizar a Dyli', desc: 'Su color y sus sonidos (perla, piano, cuerdas…)', on: mode === 'skin', act: () => choose('skin') },
     ...(docked ? [] : [{ id: 'app', icon: ICONS.app, label: 'Abrir iMelody', desc: 'Trae la app al frente', act: () => bridge()?.openApp() }]),
     {
       id: 'mute',
       icon: muted ? 'M11 5L6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6' : 'M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7',
       label: muted ? 'Activar mis sonidos' : 'Silenciarme',
-      desc: muted ? 'Vuelvo a piar' : 'Dejo de piar',
+      desc: muted ? 'Vuelvo a sonar' : 'Me quedo en silencio',
       act: toggleMute,
     },
     ...(docked ? [] : [{ id: 'close', icon: ICONS.close, label: 'Guardar a Dyli', desc: 'Vuelvo desde la app o la bandeja', act: () => bridge()?.close() }]),
   ];
   const tip = hover ? OPTIONS.find((o) => o.id === hover) : null;
+  /* 18-nov («muy pegadas»): en el arco solo las funciones; abrir la app, silenciar y guardar van aparte, pequeñas, en
+     las esquinas de abajo (10 círculos en media luna se tocaban). */
+  const UTIL_IDS = ['app', 'mute', 'close'];
+  const mainOptions = OPTIONS.filter((o) => !UTIL_IDS.includes(o.id));
+  const utilOptions = OPTIONS.filter((o) => UTIL_IDS.includes(o.id));
+  /* 19-nov («gotas que brotan de él»): en el escritorio las opciones son gotas del mismo agua de Dyli, pintadas por el
+     orbe en su lienzo (drops.ts). Aquí solo se dice dónde va cada una (px desde el centro de Dyli, y hacia abajo) y
+     los botones son transparentes (solo el icono, que aparece cuando llega su gota). Medidas = las del CSS
+     html.dyli-window: radio del arco 112, media luna de 156°, gotas de 17 px; utilidades en las esquinas. */
+  const dropKey = !docked ? `${menu && awake}|${hover ?? ''}|${OPTIONS.map((o) => (o.on ? 1 : 0)).join('')}|${OPTIONS.length}` : '';
+  useEffect(() => {
+    if (docked) return;
+    const R = 112;
+    const main = mainOptions.map((_, i) => {
+      const a = ((-78 + (156 * i) / Math.max(1, mainOptions.length - 1)) * Math.PI) / 180;
+      return { x: Math.round(R * Math.sin(a)), y: Math.round(-R * Math.cos(a)), r: 17 };
+    });
+    // Utilidades: esquinas de abajo (centro de Dyli a 42 px del suelo del escenario; esquinas a 20 px).
+    // 18-nov: arriba, junto a los extremos del arco (abajo quedaban tras la barra de tareas).
+    const util = utilOptions.map((o) => ({ ...UTIL_POS[o.id as keyof typeof UTIL_POS], r: 14 }));
+    const all = [...mainOptions, ...utilOptions];
+    setDrops(
+      [...main, ...util],
+      menu && awake,
+      hover ? all.findIndex((o) => o.id === hover) : -1,
+      all.flatMap((o, i) => (o.on ? [i] : [])),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dropKey]);
+  useEffect(() => () => setDrops([], false), []);
+  // Los iconos del menú van montados en sus gotas (18-nov: «los iconos se quedan estáticos y no parece que formaran
+  // parte del fluido»): cada fotograma se copian la posición, el tamaño, el vaivén y la opacidad que pinta el orbe.
+  useEffect(() => {
+    if (docked) return;
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const els = document.querySelectorAll<HTMLElement>('.dyli-arc .dyli-orb-in, .dyli-util .dyli-mini svg');
+      els.forEach((el, i) => {
+        const lv = dropsState.live[i];
+        if (!lv) return;
+        el.style.translate = `${lv.dx.toFixed(1)}px ${lv.dy.toFixed(1)}px`;
+        el.style.scale = lv.s.toFixed(3);
+        el.style.rotate = `${lv.rot.toFixed(1)}deg`;
+        el.style.opacity = lv.o.toFixed(2);
+      });
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [docked]);
 
   // Lo que dice Dyli (bocadillo), con el menú cerrado.
   const flash = mascot.flash && mascot.flash.until > performance.now() ? mascot.flash.text : null;
@@ -1018,7 +1156,7 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
         <div className="dyli-float">
           {songCard}
           {voiceUi && (
-        <div className={`dyli-voice ${talk.phase}`} aria-live="polite">
+        <div className={`dyli-voice selectable ${talk.phase}`} data-hit aria-live="polite">
           {talk.phase === 'listening' ? (
             <span className="dyli-voice-listen">
               Te escucho
@@ -1203,6 +1341,60 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
               </div>
             </>
           )}
+          {mode === 'skin' && (
+            <>
+              <p className="dyli-title">Personalizar a Dyli</p>
+              <p className="dyli-sub">Color</p>
+              <div className="dyli-skins" role="radiogroup" aria-label="Color de Dyli">
+                {DYLI_SKINS.map((k) => (
+                  <button
+                    key={k.id}
+                    role="radio"
+                    aria-checked={skin === k.id}
+                    className={`dyli-skin ${skin === k.id ? 'on' : ''}`}
+                    title={k.hint}
+                    onClick={() => {
+                      setDyliSkin(k.id);
+                      setSkin(k.id);
+                      // Que se oiga su instrumento al elegirlo.
+                      window.setTimeout(() => {
+                        mascot.say('¡Este es mi color ahora!');
+                      }, 60);
+                    }}
+                  >
+                    <Mascot size={78} skin={k.id} getState={() => ({ mood: skin === k.id ? 'happy' : 'idle', lean: 0, level: 0 })} beats={false} calm />
+                    <b>{k.label}</b>
+                    <small>{k.tone}</small>
+                  </button>
+                ))}
+              </div>
+              <p className="dyli-sub">Sonidos</p>
+              <div className="dyli-packs" role="radiogroup" aria-label="Sonidos de Dyli">
+                {SOUND_PACKS.map((k) => (
+                  <button
+                    key={k.id}
+                    role="radio"
+                    aria-checked={pack === k.id}
+                    className={`dyli-pack ${pack === k.id ? 'on' : ''}`}
+                    title={k.hint}
+                    onClick={() => {
+                      setSoundPack(k.id);
+                      setPack(k.id);
+                      if (soundMuted()) {
+                        setSoundMuted(false);
+                        setMuted(false);
+                      }
+                      // Que se oiga el paquete al elegirlo.
+                      window.setTimeout(() => mascot.cheer(undefined, 'happy'), 40);
+                    }}
+                  >
+                    <b>{k.label}</b>
+                    <small>{k.hint}</small>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
           {mode === 'practice' && stats && (
             <>
               <p className="dyli-title">Práctica</p>
@@ -1237,10 +1429,13 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
       setMenu(true);
       act();
     };
+    // 18-nov: Dyli vive en la barra de arriba, al lado de «iMelody» (ya no en el menú lateral). Al tocarlo, sus opciones
+    // salen hacia la derecha deslizándose. Solo se ve cuando ha llegado desde el escritorio (here); si algo aparece
+    // encima de su sitio (un aviso, un panel), se aparta a la izquierda como una gota y le deja paso.
     return (
-      <div className="dyli-dock" role="complementary" aria-label="Dyli, tu asistente">
+      <div className={`dyli-top ${topHere ? 'here' : 'away'} ${menu ? 'open' : ''} ${yieldLeft ? 'yield' : ''}`} ref={topRef} role="complementary" aria-label="Dyli, tu asistente">
         {(floatUi || (menu && songCard) || bubble) && createPortal(
-          <div className="dyli-dock-pop">
+          <div className="dyli-dock-pop dyli-top-pop" style={{ left: popLeft }}>
             {floatUi}
             {menu && songCard}
             {bubble && (
@@ -1254,27 +1449,26 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
           </div>,
           document.body,
         )}
-        <div className="dyli-dock-head">
-          <div className="dyli-dock-body" onPointerDown={onPointerDown} onPointerUp={onPointerUp} onClickCapture={onClickCapture}>
-            <Mascot size={58} getState={getState} onClick={() => (!keysReady ? pick('talk', () => choose('talk')) : voiceUi && (talk.conversing || talk.phase !== 'idle') ? toggleMenu() : startVoice())} title="Dyli: clic para hablarle (o mantén pulsado); Ctrl+Alt+D desde cualquier programa" />
-          </div>
-          <div className="dyli-dock-text">
-            <b>Dyli</b>
-            <span role="status" aria-live="polite">{flash ?? status?.text ?? (keysReady ? 'Tócame o di «Dyli» para pedirme algo.' : 'Pega tus claves en «Hablar» para hablarme.')}</span>
+        <div className="dyli-top-orb" ref={topOrbRef} onPointerDown={onPointerDown} onPointerUp={onPointerUp} onClickCapture={onClickCapture}>
+          <Mascot size={34} getState={getState} onClick={toggleMenu} title="Dyli: tócame para ver lo que puedo hacer · di «Hola, Dyli» para hablarme" />
+        </div>
+        <div className="dyli-top-opts" role="toolbar" aria-label="Funciones de Dyli">
+          {OPTIONS.map((o, i) => (
+            <button key={o.id} className={`dyli-top-btn ${o.on ? 'on' : ''}`} style={{ '--i': i } as React.CSSProperties} tabIndex={menu ? 0 : -1} onClick={() => pick(o.id, o.act)} title={`${o.label}: ${o.desc}`} aria-label={o.label}>
+              <Svg d={o.icon} />
+            </button>
+          ))}
+        </div>
+        {!menu && (flash ?? status?.text) && (
+          <span className="dyli-top-say" role="status" aria-live="polite">
+            {flash ?? status?.text}
             {!flash && status?.progress != null && (
               <i className="pio-progress">
                 <b style={{ width: `${Math.round(Math.max(0, Math.min(1, status.progress)) * 100)}%` }} />
               </i>
             )}
-          </div>
-        </div>
-        <div className="dyli-dock-btns" role="toolbar" aria-label="Funciones de Dyli">
-          {OPTIONS.map((o) => (
-            <button key={o.id} className={`dyli-dock-btn ${o.on ? 'on' : ''}`} onClick={() => pick(o.id, o.act)} title={`${o.label}: ${o.desc}`} aria-label={o.label}>
-              <Svg d={o.icon} />
-            </button>
-          ))}
-        </div>
+          </span>
+        )}
       </div>
     );
   }
@@ -1294,16 +1488,39 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
         )}
         {!menu && flash && <div className="dyli-say">{flash}</div>}
         <div className={`dyli-arc ${menu && awake ? 'open' : ''}`} onMouseLeave={() => setHover(null)} style={awake ? undefined : { display: 'none' }}>
-          {OPTIONS.map((o, i) => {
+          {mainOptions.map((o, i) => {
             // Media luna sobre la cabeza. Cerradas, esperan juntas en el extremo izquierdo; al abrir recorren el
             // arco de izquierda a derecha hasta su sitio (la última llega más lejos) y al cerrar vuelven a la izquierda.
-            const angle = -84 + (168 * i) / (OPTIONS.length - 1);
+            // 18-nov (3): media luna de 156° (los extremos ya no bajan hasta las esquinas, donde están las utilidades).
+            // Cerradas, esperan DENTRO de Dyli; al abrir salen de él como gotas de su líquido, una tras otra.
+            const angle = -78 + (156 * i) / (mainOptions.length - 1);
             return (
               <button
                 key={o.id}
                 data-hit={menu ? '' : undefined}
                 className={`dyli-orb ${o.on ? 'on' : ''}`}
-                style={{ '--a': `${menu ? angle : -96}deg`, '--d': menu ? `${i * 40}ms` : `${(OPTIONS.length - 1 - i) * 25}ms` } as React.CSSProperties}
+                style={{ '--a': `${angle}deg`, '--d': menu ? `${i * 38}ms` : `${(mainOptions.length - 1 - i) * 22}ms`, '--f': `${(i * 0.37) % 1}` } as React.CSSProperties}
+                tabIndex={menu ? 0 : -1}
+                aria-label={o.label}
+                onMouseEnter={() => setHover(o.id)}
+                onFocus={() => setHover(o.id)}
+                onClick={o.act}
+              >
+                <span className="dyli-orb-in">
+                  <Svg d={o.icon} />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {!docked && (
+          <div className={`dyli-util ${menu && awake ? 'open' : ''}`} onMouseLeave={() => setHover(null)}>
+            {utilOptions.map((o, i) => (
+              <button
+                key={o.id}
+                data-hit={menu ? '' : undefined}
+                className={`dyli-mini ${o.id}`}
+                style={{ '--d': `${(mainOptions.length + i) * 40}ms`, left: 142 + UTIL_POS[o.id as keyof typeof UTIL_POS].x - 14, top: -2 + UTIL_POS[o.id as keyof typeof UTIL_POS].y - 14, right: 'auto', bottom: 'auto' } as React.CSSProperties}
                 tabIndex={menu ? 0 : -1}
                 aria-label={o.label}
                 onMouseEnter={() => setHover(o.id)}
@@ -1312,9 +1529,9 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
               >
                 <Svg d={o.icon} />
               </button>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        )}
         <div
           className="dyli-body"
           data-hit

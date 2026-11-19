@@ -188,6 +188,18 @@ function mostCommonMeter(score: Score): string {
   return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '4/4';
 }
 
+/**
+ * Tempo (negras por minuto) cuando la partitura no lo escribe. En compases simples, 90 la negra; en compuestos
+ * (6/8, 9/8, 12/8, 6/4…) se cuenta por pulsos con puntillo a unos 56: un 6/4 de Chopin no puede ir a 90 la negra
+ * (la Balada n.º 1 duraba 18 minutos en vez de 9).
+ */
+export function defaultTempo(beats: number, beatType: number): number {
+  const compound = beats >= 6 && beats % 3 === 0;
+  if (compound) return Math.round(56 * 3 * (4 / beatType));
+  if (beatType >= 8) return Math.round(90 * (8 / beatType) * 0.75);
+  return 90;
+}
+
 export function analyzeScore(score: Score): ScoreBreakdown {
   const first = score.measures[0];
   const notes = score.parts.flatMap((p) => p.notes).filter((n) => !n.grace);
@@ -197,7 +209,16 @@ export function analyzeScore(score: Score): ScoreBreakdown {
   const fifths = [...fifthsCount.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? 0;
   const k = estimateKey(notes, fifths, score.measures.find((m) => m.fifths === fifths)?.mode ?? null);
   const writtenTempo = score.measures.find((m) => m.tempo)?.tempo ?? null;
-  const tempo = writtenTempo ?? 90;
+  // Sin tempo escrito: el habitual de su compás (en 6/4, 6/8… se cuenta por pulsos con puntillo).
+  const meterCount = new Map<string, { n: number; beats: number; beatType: number }>();
+  for (const m of score.measures) {
+    const k = `${m.beats}/${m.beatType}`;
+    const e = meterCount.get(k) ?? { n: 0, beats: m.beats, beatType: m.beatType };
+    e.n++;
+    meterCount.set(k, e);
+  }
+  const common = [...meterCount.values()].sort((a, b) => b.n - a.n)[0];
+  const tempo = writtenTempo ?? (common ? defaultTempo(common.beats, common.beatType) : 90);
   const totalBeats = score.measures.reduce((s, m) => s + m.length, 0);
   const seconds = (totalBeats * 60) / tempo;
 

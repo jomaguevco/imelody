@@ -12,6 +12,9 @@
 
 export type SampleSetId =
   | 'piano'
+  /** Capas suave (v4) y fuerte (v12) del mismo piano Salamander: el timbre cambia con la fuerza. */
+  | 'piano-soft'
+  | 'piano-loud'
   | 'guitar-acoustic'
   | 'guitar-nylon'
   | 'guitar-electric'
@@ -24,6 +27,8 @@ export type SampleSetId =
 /** Notas grabadas de cada instrumento. */
 export const SAMPLE_SETS: Record<SampleSetId, string[]> = {
   'piano': ['A0', 'C1', 'D#1', 'F#1', 'A1', 'C2', 'D#2', 'F#2', 'A2', 'C3', 'D#3', 'F#3', 'A3', 'C4', 'D#4', 'F#4', 'A4', 'C5', 'D#5', 'F#5', 'A5', 'C6', 'D#6', 'F#6', 'A6', 'C7', 'D#7', 'F#7', 'A7', 'C8'],
+  'piano-soft': ['A0', 'C1', 'D#1', 'F#1', 'A1', 'C2', 'D#2', 'F#2', 'A2', 'C3', 'D#3', 'F#3', 'A3', 'C4', 'D#4', 'F#4', 'A4', 'C5', 'D#5', 'F#5', 'A5', 'C6', 'D#6', 'F#6', 'A6', 'C7', 'D#7', 'F#7', 'A7', 'C8'],
+  'piano-loud': ['A0', 'C1', 'D#1', 'F#1', 'A1', 'C2', 'D#2', 'F#2', 'A2', 'C3', 'D#3', 'F#3', 'A3', 'C4', 'D#4', 'F#4', 'A4', 'C5', 'D#5', 'F#5', 'A5', 'C6', 'D#6', 'F#6', 'A6', 'C7', 'D#7', 'F#7', 'A7', 'C8'],
   'guitar-acoustic': ['D2', 'F2', 'G#2', 'B2', 'D3', 'F3', 'G#3', 'B3', 'D4', 'F4', 'G#4', 'B4', 'D5'],
   'guitar-nylon': ['B1', 'D2', 'F#2', 'A2', 'C#3', 'E3', 'G3', 'B3', 'D#4', 'F#4', 'A4', 'C#5', 'E5', 'G5', 'A#5'],
   'guitar-electric': ['C#2', 'E2', 'A2', 'C3', 'D#3', 'F#3', 'A3', 'C4', 'D#4', 'F#4', 'A4', 'C5', 'D#5', 'F#5', 'A5', 'C6'],

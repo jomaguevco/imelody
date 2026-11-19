@@ -17,7 +17,29 @@ export interface ScoreNote {
   /** Continúa una nota ligada: suena, pero no se vuelve a atacar. */
   tieStop: boolean;
   grace: boolean;
+  /** Articulaciones escritas (para tocarla con expresión). */
+  staccato?: boolean;
+  accent?: boolean;
+  tenuto?: boolean;
+  fermata?: boolean;
 }
+
+/**
+ * Indicaciones de interpretación (en negras desde el principio): matices (pp…ff, con su nivel 0-1), reguladores,
+ * pedal y palabras de tempo (rit., a tempo…). Las lee la interpretación (perform.ts); antes se descartaban.
+ */
+export interface ScoreMark {
+  start: number;
+  kind: 'dynamic' | 'cresc' | 'dim' | 'wedge-stop' | 'pedal-down' | 'pedal-up' | 'pedal-change' | 'rit' | 'a-tempo' | 'accel';
+  /** Nivel del matiz (0-1) o del acento súbito (sf, fz). */
+  value?: number;
+  /** Matiz súbito que solo afecta a la nota (sf, sfz, fz). */
+  sudden?: boolean;
+  staff?: number;
+}
+
+/** Nivel de cada matiz escrito (0 = silencio, 1 = lo más fuerte). */
+export const DYNAMIC_LEVEL: Record<string, number> = { pppp: 0.16, ppp: 0.22, pp: 0.3, p: 0.4, mp: 0.5, mf: 0.6, f: 0.72, ff: 0.84, fff: 0.93, ffff: 1, fp: 0.4, sf: 0.82, sfz: 0.86, sffz: 0.92, fz: 0.82, rf: 0.78, rfz: 0.8, sfp: 0.82 };
 
 export interface ScoreMeasure {
   index: number;
@@ -41,6 +63,7 @@ export interface ScorePart {
   name: string;
   staves: number;
   notes: ScoreNote[];
+  marks?: ScoreMark[];
 }
 
 export interface Score {
@@ -108,6 +131,7 @@ export function parseMusicXml(source: string | XmlNode): Score {
     name: p.name,
     staves: p.staves,
     notes: p.notes.map((n) => ({ ...n, start: (measures[n.measure]?.start ?? 0) + (n.start - (p.measures[n.measure]?.start ?? 0)) })),
+    marks: p.marks.map((k) => ({ ...k, start: (measures[k.measure]?.start ?? 0) + (k.start - (p.measures[k.measure]?.start ?? 0)) })).map(({ measure: _m, ...k }) => k),
   }));
   return { title, composer, parts, measures, meterCorrected };
 }
@@ -141,7 +165,8 @@ function fixMeter(measures: ScoreMeasure[]): boolean {
   return disagree;
 }
 
-function readPart(part: XmlNode): { notes: ScoreNote[]; measures: ScoreMeasure[]; staves: number } {
+function readPart(part: XmlNode): { notes: ScoreNote[]; measures: ScoreMeasure[]; staves: number; marks: (ScoreMark & { measure: number })[] } {
+  const marks: (ScoreMark & { measure: number })[] = [];
   let divisions = 1;
   let beats = 4;
   let beatType = 4;
@@ -181,6 +206,43 @@ function readPart(part: XmlNode): { notes: ScoreNote[]; measures: ScoreMeasure[]
         case 'direction': {
           const sound = child(el, 'sound');
           if (sound?.attrs.tempo) tempo = num(sound.attrs.tempo, 0) || tempo;
+          {
+            const at = measureStart + cursor + num(textOf(el, 'offset'), 0) / divisions;
+            const staff = num(textOf(el, 'staff'), 0) || undefined;
+            const add = (k: Omit<ScoreMark, 'start'>) => marks.push({ ...k, start: at, staff, measure: index });
+            for (const dt of childrenOf(el, 'direction-type')) {
+              for (const d of dt.children) {
+                if (d.name === 'dynamics') {
+                  for (const lvl of d.children) {
+                    const v = DYNAMIC_LEVEL[lvl.name];
+                    if (v !== undefined) add({ kind: 'dynamic', value: v, sudden: /^(sf|sfz|sffz|fz|rf|rfz|sfp|fp)$/.test(lvl.name) });
+                  }
+                } else if (d.name === 'wedge') {
+                  const t = d.attrs.type;
+                  if (t === 'crescendo') add({ kind: 'cresc' });
+                  else if (t === 'diminuendo') add({ kind: 'dim' });
+                  else if (t === 'stop') add({ kind: 'wedge-stop' });
+                } else if (d.name === 'pedal') {
+                  const t = d.attrs.type;
+                  if (t === 'start') add({ kind: 'pedal-down' });
+                  else if (t === 'stop') add({ kind: 'pedal-up' });
+                  else if (t === 'change') add({ kind: 'pedal-change' });
+                } else if (d.name === 'words') {
+                  const w = (d.text ?? '').toLowerCase();
+                  if (/\b(rit|rall|ritard|riten|smorz|morendo|calando)/.test(w)) add({ kind: 'rit' });
+                  else if (/a tempo|tempo i|tempo primo/.test(w)) add({ kind: 'a-tempo' });
+                  else if (/accel|stretto|string/.test(w)) add({ kind: 'accel' });
+                  else if (/cresc/.test(w)) add({ kind: 'cresc' });
+                  else if (/dim|decresc/.test(w)) add({ kind: 'dim' });
+                }
+              }
+            }
+            // Algunos programas solo escriben el nivel en <sound dynamics="…"> (100 = f).
+            if (sound?.attrs.dynamics && !marks.some((k) => k.kind === 'dynamic' && k.start === at && k.measure === index)) {
+              const v = num(sound.attrs.dynamics, 0) / 140;
+              if (v > 0) add({ kind: 'dynamic', value: Math.min(1, v) });
+            }
+          }
           const metronome = child(child(el, 'direction-type'), 'metronome');
           const perMinute = textOf(metronome, 'per-minute');
           const unit = textOf(metronome, 'beat-unit');
@@ -213,6 +275,9 @@ function readPart(part: XmlNode): { notes: ScoreNote[]; measures: ScoreMeasure[]
           const step = textOf(pitch, 'step') ?? 'C';
           const midi = (num(textOf(pitch, 'octave'), 4) + 1) * 12 + (STEP_PC[step] ?? 0) + Math.round(num(textOf(pitch, 'alter'), 0));
           const tieStop = childrenOf(el, 'tie').some((t) => t.attrs.type === 'stop');
+          const notations = childrenOf(el, 'notations');
+          const arts = notations.flatMap((nt) => childrenOf(nt, 'articulations')).flatMap((a) => a.children.map((c) => c.name));
+          const fermata = notations.some((nt) => !!child(nt, 'fermata'));
           notes.push({
             midi,
             start: measureStart + start,
@@ -222,6 +287,10 @@ function readPart(part: XmlNode): { notes: ScoreNote[]; measures: ScoreMeasure[]
             measure: index,
             tieStop,
             grace,
+            ...(arts.includes('staccato') || arts.includes('staccatissimo') || arts.includes('spiccato') ? { staccato: true } : {}),
+            ...(arts.includes('accent') || arts.includes('strong-accent') ? { accent: true } : {}),
+            ...(arts.includes('tenuto') ? { tenuto: true } : {}),
+            ...(fermata ? { fermata: true } : {}),
           });
           break;
         }
@@ -235,7 +304,7 @@ function readPart(part: XmlNode): { notes: ScoreNote[]; measures: ScoreMeasure[]
     measures.push({ index, label: m.attrs.number ?? String(index + 1), start: measureStart, length, beats, beatType, fifths, mode, tempo, content: longest });
     measureStart += length;
   }
-  return { notes, measures, staves };
+  return { notes, measures, staves, marks };
 }
 
 /**

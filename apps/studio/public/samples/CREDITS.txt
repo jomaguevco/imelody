@@ -5,6 +5,8 @@ Piano (piano/)
   Salamander Grand Piano V3 (Yamaha C5), de Alexander Holm.
   Licencia: Creative Commons Attribution 3.0 — https://creativecommons.org/licenses/by/3.0/
   Copia en MP3 de https://github.com/Tonejs/audio (salamander).
+  Capas suave (piano-soft, v4) y fuerte (piano-loud, v12): de https://github.com/sfzinstruments/SalamanderGrandPiano,
+  recortadas a 7 s y pasadas a MP3. Misma licencia (CC BY 3.0, Alexander Holm).
 
 Guitarras, bajo, violín, chelo, flauta y armonio
   tonejs-instruments, de Nicholaus P. Brosowsky — https://github.com/nbrosowsky/tonejs-instruments

@@ -1,11 +1,11 @@
 /**
  * Un sitio donde puede estar Dyli (la tarjeta de la app o el escritorio). Si Dyli está aquí, se ve él (`children`);
- * si está en el otro lado, un huevo. Al tocar el huevo, Dyli se muda aquí: el huevo se agrieta y se rompe, y Dyli
- * sale con cara de asombro. Si Dyli se va al otro lado, aquí aparece el huevo con un rebote.
+ * si está en el otro lado, el orbe dormido (apagado, respira despacio; antes era un huevo, cuando Dyli era un
+ * pollito). Al tocarlo, Dyli se muda aquí: el orbe se enciende. Mientras cantas en el karaoke también duerme, quieto.
  */
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Egg, type EggMode } from './Egg';
 import { useKaraokeSinging } from './karaokeSignal';
+import { Orb } from './Orb';
 import { mascot } from './store';
 
 /**
@@ -19,20 +19,21 @@ export function DyliSlot({ awake: here, size, onEggClick, eggTitle, children, eg
   const singing = useKaraokeSinging();
   const awake = here && !singing;
   const [phase, setPhase] = useState<'dyli' | 'egg' | 'hatching' | 'handover'>(awake ? 'dyli' : 'egg');
-  const [eggMode, setEggMode] = useState<EggMode>('idle');
   const prev = useRef(awake);
   useEffect(() => {
     if (awake === prev.current) return;
     prev.current = awake;
     if (awake) {
-      // Viene aquí: el huevo se rompe y, al terminar, sale Dyli.
+      // Viene aquí: el orbe dormido se enciende y aparece Dyli despierto.
       setPhase('hatching');
-      setEggMode('crack');
-    } else {
-      // Se fue al otro lado: aquí aparece el huevo.
-      setPhase('egg');
-      setEggMode('appear');
+      const id = window.setTimeout(() => {
+        setPhase('handover');
+        mascot.react('excited');
+      }, 380);
+      return () => window.clearTimeout(id);
     }
+    setPhase('egg');
+    return undefined;
   }, [awake]);
   // Relevo sin costuras: al acabar de romperse, Dyli aparece DEBAJO del huevo (que en su último fotograma ya es Dyli)
   // y el huevo se quita un momento después, cuando Dyli ya se ha pintado. Antes se cambiaba un lienzo por otro de golpe
@@ -61,17 +62,14 @@ export function DyliSlot({ awake: here, size, onEggClick, eggTitle, children, eg
             transition: 'transform 0.35s ease, opacity 0.3s ease',
           }}
         >
-          <Egg
+          <Orb
             size={size}
-            mode={eggMode}
             still={singing}
-            calm={eggScale !== 1}
-            title={phase === 'egg' ? (singing ? 'Dyli te mira desde su huevo mientras cantas' : eggTitle) : undefined}
+            calm
+            beats={false}
+            getState={() => ({ mood: phase === 'hatching' ? 'happy' : 'sleep', lean: 0, level: 0, halo: phase === 'hatching' ? 1 : 0.35 })}
+            title={phase === 'egg' ? (singing ? 'Dyli descansa mientras cantas' : eggTitle) : undefined}
             onClick={phase === 'egg' && !singing ? onEggClick : undefined}
-            onHatched={() => {
-              setPhase('handover');
-              mascot.react('excited');
-            }}
           />
         </div>
       ) : null}

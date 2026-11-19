@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b3735"/>
+      <stop offset="1" stop-color="#141110"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.55">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.13"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pearl" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.38" stop-color="#ece9e3"/>
+      <stop offset="0.62" stop-color="#ddd3f6"/>
+      <stop offset="1" stop-color="#c9ecdf"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="92" height="92" rx="22" fill="url(#bg)"/>
+  <rect x="4" y="4" width="92" height="92" rx="22" fill="url(#glow)"/>
+  <rect x="4.6" y="4.6" width="90.8" height="90.8" rx="21.4" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1.2"/>
+  <g stroke="#ffffff" stroke-opacity="0.09" stroke-width="1">
+    <path d="M14 36.2H86M14 44.2H86M14 52.2H86M14 60.2H86M14 68.2H86"/>
+  </g>
+  <g transform="translate(50 51) scale(0.84) translate(-50 -51)">
+  <g fill="none" stroke="url(#pearl)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M51 63 C45.5 62.5 45.5 55 51.5 54.5 C59 54 62 62.5 57 68.5 C51 75 38.5 72.5 37.5 62 C36.5 50 47 43 55 36.5 C63.5 29.5 62 14.5 55.5 13.5 C49 12.5 45.5 23 47.5 34 L52.5 80 C53.5 89 46 92 42 87.5"/>
+  </g>
+  <circle cx="41.4" cy="85.2" r="5" fill="url(#pearl)"/>
+  </g>
+</svg>

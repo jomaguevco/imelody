@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { registerScores } = require('./scores.cjs');
 const { registerMedia } = require('./media.cjs');
-const { registerBuddy, openBuddy, hideBuddy, buddyWindow, buddyClosedAt } = require('./buddy.cjs');
+const { registerBuddy, openBuddy, buddyWindow, setAppFront, buddyClosedAt } = require('./buddy.cjs');
 /** Cuándo se cerró la ventana de iMelody (para saber qué fue lo último en cerrarse). */
 let mainClosedAt = 0;
 
@@ -24,7 +24,6 @@ app.on('before-quit', () => {
   quitting = true;
 });
 const { registerAssistant } = require('./assistant.cjs');
-const { registerPublishing } = require('./publishing.cjs');
 const { registerPhoneMic } = require('./phonemic.cjs');
 
 let mainWin = null;
@@ -37,6 +36,11 @@ else app.on('second-instance', () => openAppRef?.());
 
 // Dyli puede hablar y escuchar sin que antes hayas hecho clic (al decir su nombre o con el atajo).
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// 18-nov: que Chromium nunca mueva volúmenes de Windows por su cuenta. Su control automático de ganancia «analógico»
+// ajusta el volumen del dispositivo de captura; con la captura del sonido del PC (loopback) ese dispositivo es la
+// salida, y el volumen de iMelody en el mezclador bajaba solo. Las capturas ya piden la señal sin procesar
+// (studio/src/pcAudio.ts); esto es la red de seguridad (el control digital de ganancia sigue funcionando).
+app.commandLine.appendSwitch('disable-features', 'WebRtcAllowInputVolumeAdjustment');
 
 const IMAGE_LINE_DIRS = ['C:\\Program Files\\Image-Line', 'C:\\Program Files (x86)\\Image-Line'];
 const FL_EXECUTABLES = ['FL64.exe', 'FL.exe'];
@@ -210,7 +214,7 @@ function createWindow() {
     height: 860,
     minWidth: 900,
     minHeight: 600,
-    backgroundColor: '#2b3237',
+    backgroundColor: '#0c0a09',
     title: 'iMelody',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     autoHideMenuBar: true,
@@ -244,7 +248,11 @@ function createWindow() {
     const tell = () => w && !w.isDestroyed() && w.webContents.send('buddy:hotkey', 'background');
     if (w) had ? tell() : w.webContents.once('did-finish-load', () => setTimeout(tell, 1500));
   });
+  // ¿La app está delante? Dyli viaja entre la barra de arriba de la app y la barra de tareas (buddy.cjs).
+  win.on('focus', () => setAppFront(true));
+  for (const ev of ['blur', 'minimize', 'hide']) win.on(ev, () => setAppFront(false));
   win.on('closed', () => {
+    setAppFront(false);
     mainClosedAt = Date.now();
     if (mainWin === win) mainWin = null;
   });
@@ -278,9 +286,10 @@ app.whenReady().then(() => {
   registerScores();
   registerMedia();
   registerAssistant();
-  registerPublishing();
   registerPhoneMic();
   createWindow();
+  // 18-nov: Dyli siempre está (capa del escritorio); con la app delante se va a su barra de arriba.
+  setTimeout(() => openBuddy(), 2500);
   // Dyli puede abrir iMelody (o traerla delante) y llevarte a una sección.
   registerBuddy({
     mainWindow: () => mainWin,
@@ -291,8 +300,6 @@ app.whenReady().then(() => {
       if (w.isMinimized()) w.restore();
       w.show();
       w.focus();
-      // Con la app abierta, Dyli vive en ella: el del escritorio se va.
-      hideBuddy();
       if (tab) {
         const send = () => w.webContents.send('app:goto', tab);
         if (w.webContents.isLoading()) w.webContents.once('did-finish-load', () => setTimeout(send, 800));

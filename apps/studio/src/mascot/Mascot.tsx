@@ -13,6 +13,8 @@
  *  - si no se ve o la pestaña está oculta, no se dibuja; en «modo concentración» (karaoke y piano en
  *    marcha) casi se congela, para no quitarles fotogramas.
  */
+import { type DyliSkin } from './skin';
+import { Orb } from './Orb';
 import { useEffect, useRef } from 'react';
 import { createMascotGL } from './mascotGL';
 import { type MascotState, mascot } from './store';
@@ -263,7 +265,23 @@ function buildLayers(S: number): Layers {
 type FxKind = 'note' | 'spark' | 'heart' | 'mark';
 type Gesture = 'look' | 'hop' | 'glance' | 'wink' | 'curious' | 'dance' | 'peck' | 'stretch' | 'shake';
 
-export function Mascot({
+/**
+ * Dyli (desde el 18-nov): el orbe sonoro. Mismas props que antes, así todos los sitios que lo usan siguen igual.
+ * El pollito 3D de antes queda abajo como `LegacyChickMascot` (sin usar), por si hubiera que volver.
+ */
+export function Mascot(props: Parameters<typeof Orb>[0]) {
+  const { onClick, getState } = props;
+  // Tocarle: reacción con su sonido (mascot.poke) y luego lo que haga ese sitio (abrir su menú, un consejo…).
+  const click = onClick
+    ? () => {
+        mascot.poke(getState().mood === 'sleep');
+        onClick();
+      }
+    : undefined;
+  return <Orb {...props} onClick={click} />;
+}
+
+export function LegacyChickMascot({
   size = 72,
   getState,
   beats = true,
@@ -271,7 +289,10 @@ export function Mascot({
   className,
   title,
   calm = false,
+  skin,
 }: {
+  /** Traje fijo (para las vistas previas); sin él, el que eligió el usuario. */
+  skin?: DyliSkin;
   size?: number;
   getState: () => MascotState;
   beats?: boolean;
@@ -285,6 +306,8 @@ export function Mascot({
   const rootRef = useRef<HTMLDivElement>(null);
   const glRef = useRef<HTMLCanvasElement>(null);
   const stateRef = useRef(getState);
+  const skinRef = useRef(skin);
+  skinRef.current = skin;
   stateRef.current = getState;
   const pokeRef = useRef(0);
   const hoverRef = useRef(0);
@@ -783,6 +806,7 @@ export function Mascot({
           // Emociones en el cuerpo 3D: rojo de enfado y lágrimas que caen (fase continua).
           mood: [a.anger, a.cry, (a.t * 0.55) % 1],
           brow: a.sleep > 0.5 ? 0 : a.brow,
+          skin: 0,
         });
       } else {
       if (a.aura > 0.02) {

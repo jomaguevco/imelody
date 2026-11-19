@@ -720,6 +720,31 @@ function registerMedia() {
     return true;
   });
   ipcMain.handle('media:instruments', (_e, id, background) => instrumentsJob(String(id), !!background));
+  /* 18-nov: qué instrumentos suenan DE VERDAD en un vídeo (para «Yo toco»): las notas que se transcribieron de cada
+     pista, el violín del reconocedor y si la TAB del vídeo es de ukelele. Solo lee lo ya hecho; nunca lanza trabajos. */
+  const playsCache = new Map();
+  ipcMain.handle('media:plays', (_e, id) => {
+    const dir = entryDir(String(id));
+    const stamp = (() => {
+      try {
+        return fs.readdirSync(dir).filter((f) => f.endsWith('-notes.json') || f === 'instruments.json' || f === 'video-tab.json').map((f) => `${f}:${fs.statSync(path.join(dir, f)).mtimeMs}`).join('|');
+      } catch {
+        return '';
+      }
+    })();
+    const hit = playsCache.get(id);
+    if (hit && hit.stamp === stamp) return hit.value;
+    const count = (stem) => {
+      const j = T.readJson(path.join(dir, `${stem}-notes.json`), null);
+      return Array.isArray(j?.notes) ? j.notes.length : 0;
+    };
+    const inst = T.readJson(path.join(dir, 'instruments.json'), null);
+    const vtab = T.readJson(path.join(dir, 'video-tab.json'), null);
+    const violinSeconds = (inst?.instruments ?? []).filter((i) => i.id === 'violin').reduce((a, i) => a + (i.seconds ?? 0), 0);
+    const value = { piano: count('piano'), guitar: count('guitar'), bass: count('bass'), vocals: count('vocals'), violinSeconds, ukulele: vtab?.instrument === 'ukulele' };
+    playsCache.set(id, { stamp, value });
+    return value;
+  });
   ipcMain.handle('media:video-tab', (_e, id) => videoTabJob(String(id)));
   // Notas corregidas a mano (<pista>-notes-edited.json, p. ej. el violín). Es un archivo aparte:
   // recalcular las automáticas (<pista>-notes.json) nunca lo toca. Guardar null es «volver a la

@@ -67,7 +67,16 @@ export function PianoFall({
   onTogglePlay,
   onPlayAlong,
   onSeek,
+  exact = false,
+  ownClock = false,
+  rate = 1,
 }: {
+  /** Notas escritas (una partitura): se respetan tal cual con su mano, sin «limpiarlas» como una transcripción. */
+  exact?: boolean;
+  /** «Practicar» y «Tocar a tempo» con reloj propio aunque haya canción (la partitura: la otra mano la toca la app). */
+  ownClock?: boolean;
+  /** Velocidad a la que avanza el reloj de la canción (para que la cascada no se adelante a 50-75 %). */
+  rate?: number;
   /** Llevar la canción a un segundo (para empezar a tocar desde el principio). */
   onSeek?: (t: number) => void;
   /** Al tocar con la grabación: quitar el piano de la mezcla (true) o devolverlo (false). */
@@ -100,9 +109,12 @@ export function PianoFall({
     else void stageRef.current?.requestFullscreen?.();
   };
   const [mode, setMode] = useState<Mode>(getPosition ? 'watch' : 'practice');
+  /** Con la grabación de fondo (vídeo) o con su propio reloj. */
+  const withSong = !!getPosition && !ownClock;
   const [summary, setSummary] = useState<PianoResult | null>(null);
   const [hand, setHand] = useState<Hand>('both');
-  const [speed, setSpeed] = useState(0.75);
+  // 18-nov: a velocidad normal (antes 75 %: las notas duraban más de lo que debían).
+  const [speed, setSpeed] = useState(1);
   const [useMic, setUseMic] = useState(false);
   const [running, setRunning] = useState(false);
   // Con las notas cayendo, Dyli casi se congela (el piano necesita todos los fotogramas).
@@ -114,7 +126,7 @@ export function PianoFall({
   const [hud, setHud] = useState({ done: 0, total: 0, waiting: [] as number[], finished: false });
 
   // Lo que una persona puede tocar: sin notas fantasma, acordes que caben en la mano, cada nota en su mano.
-  const sorted = useMemo<Note[]>(() => playablePiano(notes.filter((n) => n[1] > n[0]) as [number, number, number, number][]).sort((a, b) => a[0] - b[0] || a[2] - b[2]), [notes]);
+  const sorted = useMemo<Note[]>(() => (exact ? notes.filter((n) => n[1] > n[0]).slice() : playablePiano(notes.filter((n) => n[1] > n[0]) as [number, number, number, number][])).sort((a, b) => a[0] - b[0] || a[2] - b[2]), [notes, exact]);
   /** Teclas visibles: de Do a Si, con margen, al menos tres octavas. */
   const keys = useMemo(() => {
     if (!sorted.length) return { lo: 48, hi: 83 };
@@ -240,7 +252,7 @@ export function PianoFall({
     void player.start();
     let from = getPosition ? getPosition() : 0;
     if (from > (sorted[sorted.length - 1]?.[0] ?? 0) - 1) from = 0;
-    if (mode === 'play' && getPosition) {
+    if (mode === 'play' && withSong) {
       // A tempo con la grabación: suena la canción sin su piano (el pianista eres tú).
       onPlayAlong?.(true);
       resetPractice(from > 1 ? from : 0);
@@ -256,7 +268,7 @@ export function PianoFall({
     if (!runningRef.current) return;
     runningRef.current = false;
     setRunning(false);
-    if (mode === 'play' && getPosition) {
+    if (mode === 'play' && withSong) {
       onPlayAlong?.(false);
       if (playing) onTogglePlay?.();
     }
@@ -310,7 +322,8 @@ export function PianoFall({
       const songClock = () => {
         const actual = getPosition?.() ?? 0;
         // Reloj suave a 60 fps que se acerca a la posición real del audio.
-        smooth = playing ? (Math.abs(actual - (smooth + dt)) > 0.3 ? actual : smooth + dt + (actual - smooth - dt) * 0.08) : actual;
+        const step = dt * rate;
+        smooth = playing ? (Math.abs(actual - (smooth + step)) > 0.3 ? actual : smooth + step + (actual - smooth - step) * 0.08) : actual;
         return smooth;
       };
       /** La otra mano (lo que no se practica) suena sola al pasar; el micro sabe que es de la app. */
@@ -348,13 +361,13 @@ export function PianoFall({
         pos = p.t;
       } else if (mode === 'play' && running) {
         // A tempo: con la grabación, su reloj; sin ella, uno propio a la velocidad elegida.
-        if (getPosition) pos = songClock();
+        if (withSong) pos = songClock();
         else {
           p.t += dt * speed;
           pos = p.t;
         }
         p.pos = pos;
-        autoplay(pos, getPosition ? 1 : speed);
+        autoplay(pos, withSong ? 1 : speed);
         for (const i of sc.advance(pos)) popup(GRADE_MARK.fallo, GRADE_COLOR.fallo, sc.steps[i]!.midis[0]!);
         const lastStep = sc.steps[sc.steps.length - 1];
         if (!lastStep || pos > lastStep.time + 1.5) stopRef.current(true);
@@ -659,7 +672,7 @@ export function PianoFall({
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [mode, running, speed, hand, sorted, steps, keys, bars, getPosition, playing, player, inHand]);
+  }, [mode, running, speed, hand, sorted, steps, keys, bars, getPosition, playing, player, inHand, withSong, rate]);
 
   if (!sorted.length) return null;
   return (
@@ -668,7 +681,7 @@ export function PianoFall({
         <div className="seg seg-small" role="group" aria-label="Modo">
           {getPosition && <button className={mode === 'watch' ? 'active' : ''} onClick={() => setMode('watch')} title="Las notas caen al ritmo de la canción">Ver con la canción</button>}
           <button className={mode === 'practice' ? 'active' : ''} onClick={() => setMode('practice')} title="Las notas esperan a que las toques: sin prisa">Practicar</button>
-          <button className={mode === 'play' ? 'active' : ''} onClick={() => setMode('play')} title={getPosition ? 'Tocas tú el piano con la grabación (sin su piano); puntos por tocar a tiempo' : 'Las notas no esperan: puntos por tocar a tiempo'}>Tocar a tempo</button>
+          <button className={mode === 'play' ? 'active' : ''} onClick={() => setMode('play')} title={withSong ? 'Tocas tú el piano con la grabación (sin su piano); puntos por tocar a tiempo' : 'Las notas no esperan: puntos por tocar a tiempo'}>Tocar a tempo</button>
         </div>
         <div className="seg seg-small" role="group" aria-label="Mano">
           {([['both', 'Las dos manos'], ['right', 'Mano derecha'], ['left', 'Mano izquierda']] as [Hand, string][]).map(([h, l]) => (
@@ -679,7 +692,7 @@ export function PianoFall({
           onTogglePlay && <button className="btn small" onClick={onTogglePlay}>{playing ? 'Pausa' : 'Reproducir'}</button>
         ) : (
           <>
-            {!(mode === 'play' && getPosition) && (
+            {!(mode === 'play' && withSong) && (
               <select className="video-mini-select" value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="Velocidad">
                 {[1, 0.75, 0.5, 0.35].map((s) => <option key={s} value={s}>{s === 1 ? 'Velocidad normal' : `${Math.round(s * 100)} %`}</option>)}
               </select>
@@ -726,7 +739,7 @@ export function PianoFall({
             : `${midi.ports.length > 0 ? 'Con tu teclado MIDI. ' : useMic ? 'Con tu piano por el micrófono. ' : 'Conecta un teclado MIDI por USB o marca «Piano por el micrófono». '}${
                 mode === 'practice'
                   ? 'Las notas se paran en el teclado hasta que las tocas'
-                  : getPosition
+                  : withSong
                     ? 'Suena la canción sin su piano: tócalo tú a tiempo'
                     : 'Las notas no esperan: tócalas cuando lleguen a la línea'
               }${hand !== 'both' ? '; la otra mano suena sola' : ''}.${useMic ? ' Con el micrófono, mejor con auriculares (si no, oye la canción).' : ''}`}

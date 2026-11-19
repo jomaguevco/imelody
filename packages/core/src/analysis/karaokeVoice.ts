@@ -342,7 +342,8 @@ export class KaraokeBall {
         this.missFor += dt;
         this.hitFor = 0;
       }
-      if (!this.lock && this.hitFor > 0.05) this.lock = true;
+      // 18-nov: 25 ms (antes 50): en la sesión real de Babydoll el 21 % de los instantes con la nota bien cantada no se veían como acierto.
+      if (!this.lock && this.hitFor > 0.025) this.lock = true;
       else if (this.lock && this.missFor > 0.16) this.lock = false;
       // Acierto visible solo con la bola sobre la barra.
       // (Saliendo ya hacia la nota siguiente también cuenta: se aparta de la barra a propósito.)

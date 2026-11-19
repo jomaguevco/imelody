@@ -5,6 +5,7 @@
  */
 import { encodePcm16Wav, pickWorkingAudioInput } from '@imelody/audio';
 import { type SongMatch, assistantBridge } from './useAssistant';
+import { captureSystemAudio } from '../../pcAudio';
 
 export type SongSource = 'auto' | 'pc' | 'mic';
 export type SongResult = SongMatch & { from?: 'pc' | 'mic' };
@@ -21,7 +22,7 @@ async function record(source: SongSource, seconds: number, onLevel?: (l: number)
   if (source !== 'mic') {
     try {
       // En la app de escritorio, «loopback» = todo lo que suena en el PC (la imagen se descarta al momento).
-      const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      const s = await captureSystemAudio();
       for (const t of s.getVideoTracks()) t.stop();
       if (s.getAudioTracks().length) streams.push({ from: 'pc', stream: new MediaStream(s.getAudioTracks()) });
     } catch {

@@ -182,7 +182,14 @@ const GOODBYE = /(?:^|[^\p{L}])(adi[oó]s|chao|chau|hasta (luego|pronto|mañana|
 
 /* ---------------- La conversación ---------------- */
 export function useAssistant(context: () => string, runTool: ToolRunner) {
-  const [phase, setPhase] = useState<Phase>('idle');
+  const [phase, setPhaseState] = useState<Phase>('idle');
+  /* La fase también va al estado de Dyli (18-nov): «pensando» (mascot.busy) solo mientras pasa tu voz a texto o espera
+     a Claude, NO mientras habla (antes seguía «pensando» hasta acabar de hablar). Los ojos del orbe animan la carga
+     con esto. */
+  const setPhase = useCallback((p: Phase) => {
+    setPhaseState(p);
+    mascot.status('dyli-ask', p === 'thinking' || p === 'transcribing' ? 'Pensando…' : null);
+  }, []);
   const [heard, setHeard] = useState('');
   const [reply, setReply] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -222,7 +229,6 @@ export function useAssistant(context: () => string, runTool: ToolRunner) {
     setHeard(question);
     setReply('');
     setPhase('thinking');
-    mascot.status('dyli-ask', 'Pensando…');
     if (performance.now() - lastAt.current > 20 * 60 * 1000) history.current = [];
     lastAt.current = performance.now();
     const msgs = history.current;

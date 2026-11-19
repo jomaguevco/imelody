@@ -18,7 +18,10 @@ export interface PcReference {
   db(): number;
 }
 
-let shared: { ref: PcReference; stream: MediaStream; ctx: AudioContext } | null = null;
+let shared: { ref: PcReference; stream: MediaStream; ctx: AudioContext; src: MediaStreamAudioSourceNode } | null = null;
+
+/** El nodo con lo que suena en el PC (para quien quiera analizarlo: la gota de Dyli que baila con la música). */
+export const pcTap = (): { ctx: AudioContext; src: MediaStreamAudioSourceNode } | null => (shared ? { ctx: shared.ctx, src: shared.src } : null);
 let opening: Promise<PcReference | null> | null = null;
 
 /** Abre (una sola vez) la captura de lo que suena en el PC. En la app de escritorio no pregunta nada. */
@@ -26,7 +29,7 @@ export function pcReference(): Promise<PcReference | null> {
   if (shared) return Promise.resolve(shared.ref);
   opening ??= (async () => {
     try {
-      const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      const s = await captureSystemAudio();
       for (const t of s.getVideoTracks()) t.stop();
       const tracks = s.getAudioTracks();
       if (!tracks.length) return null;
@@ -34,7 +37,8 @@ export function pcReference(): Promise<PcReference | null> {
       const ctx = new AudioContext();
       const an = ctx.createAnalyser();
       an.fftSize = 2048;
-      ctx.createMediaStreamSource(stream).connect(an);
+      const src = ctx.createMediaStreamSource(stream);
+      src.connect(an);
       void ctx.resume();
       const buf = new Float32Array(2048);
       let at = 0;
@@ -52,7 +56,7 @@ export function pcReference(): Promise<PcReference | null> {
           return last;
         },
       };
-      shared = { ref, stream, ctx };
+      shared = { ref, stream, ctx, src };
       for (const t of tracks) t.addEventListener('ended', () => (shared = null));
       return ref;
     } catch {
@@ -67,5 +71,6 @@ export function pcReference(): Promise<PcReference | null> {
 // La lógica (nivel, ritmo micro↔PC, frases de corte y alucinaciones de Whisper) vive en el núcleo, con sus pruebas.
 export { OwnVoiceTrack, isHallucination, isStopPhrase, ownVoice, rmsDb } from '@imelody/core';
 import { ownVoice } from '@imelody/core';
+import { captureSystemAudio } from '../../pcAudio';
 // Para medir desde fuera (CDP): las últimas decisiones.
 (window as unknown as { __ownVoice?: typeof ownVoice }).__ownVoice = ownVoice;

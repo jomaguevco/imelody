@@ -1,6 +1,7 @@
 import { mascot } from '../mascot/store';
 import { KARAOKE_ACTIVE_KEY, karaokeSignalChanged } from '../mascot/karaokeSignal';
-import { type DyliPose, dyliPictureURL } from '../mascot/portrait';
+import { type DyliPose, dyliBallFrames, dyliPictureURL, type DyliBallFrames } from '../mascot/portrait';
+import { SKIN_PALETTE, getDyliSkin } from '../mascot/skin';
 
 /** Tamaño de las estampas de Dyli en el karaoke (px en pantalla). */
 const DYLI_PX = 104;
@@ -36,7 +37,8 @@ import { type PhonePlayer, phoneBridge, phoneMics } from '../phoneMics';
 import { QrCode } from './QrCode';
 import { VoiceCoach } from './VoiceCoach';
 import { useInputMeters } from '../useInputMeters';
-import { KaraokeBoard, pcSingerName, recordScore, songRank } from './KaraokeBoard';
+import { KaraokeBoard, pcSingerName, recordScore, songBest, songRank } from './KaraokeBoard';
+import { RECORD_VOICE_KEY, recordVoiceOn } from '../voiceRecorder';
 import { SmoothFill } from './SmoothBar';
 
 /** Segundos visibles antes y después del «ahora» (el «ahora» va a un tercio: se ve lo que viene). */
@@ -56,6 +58,8 @@ const MISS = '#cfcad8';
 // aguamarina.
 const NEON_HIT = '#2bffc6';
 const NEON_MISS = '#38d9ff';
+/** Tamaño (px CSS) del lienzo de Dyli cuando es la bola: el orbe visible mide ~0,72 de esto. */
+const DYLI_BALL = 42;
 const BURST_COLORS = ['#ffffff', '#f3efe8', '#a7e5d3', '#a8c8e8', '#e3dcef'];
 
 interface Trail {
@@ -196,10 +200,13 @@ const newBall = (fit: { deadzone: number; offsetTau: number } = { deadzone: 1, o
        (scratchpad replay.mjs): la bola iba 280-360 ms detrás de su voz y seguía solo el 12-44 % de sus cambios de
        altura; con 26, 200-240 ms y 38-54 %, y a 1,0-1,2 st de su voz (antes 1,4-1,6). Sigue siendo una onda (dos
        muelles críticos, sin rebotes), algo más viva. */
-    stiffness: 26,
+    stiffness: 34,
+    /* 34 y tope 60 (antes 26 y 45), 18-nov «más sensible a la voz»: repetidas sus sesiones (scratchpad ballsim.mjs) la
+       bola va 108-125 ms detrás de su voz (antes 142-167) y a 0,8-1,3 st de ella (antes 0,95-1,5); sigue siendo una
+       curva (dos muelles críticos con tope suave), algo más viva. */
     // Tope 45 st/s (antes 90): con el muelle más ágil, los cambios grandes daban tirones; banco (4 canciones, voz de
     // aficionado): saltos bruscos 9 → 0 y aceleración p99 −18 %, con solo ~10 ms más de retraso.
-    vmax: 45,
+    vmax: 60,
     // La bola sigue la MELODÍA SUAVIZADA (melodyGuide: campana de 0,14 s, 0,36 s por delante), no nota a nota: las
     // notas rápidas y pegadas ya no la obligan a saltar arriba y abajo (esquinas). Simulador con voz de aficionado:
     // picos de la estela 33-84 → 19-62, curvatura p99 53-80 → 47-76; a cambio llega algo menos exacta a las notas
@@ -215,6 +222,12 @@ const newBall = (fit: { deadzone: number; offsetTau: number } = { deadzone: 1, o
     anticipatePerSt: 50,
     leadFactor: 4,
   });
+/** Con quién se canta: id, título, explicación e icono (trazo SVG). */
+const SING_MODES = [
+  ['solo', 'Solo', 'Con el micro del PC', 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-7 9a7 7 0 0 0 14 0M12 19v2'],
+  ['phones', 'Móvil', 'Tu móvil como micro · hasta 2', 'M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5ZM11 18.5h2'],
+  ['discord', 'Dúo online', 'Tu amigo por Discord', 'M4 14v-2a8 8 0 0 1 16 0v2M4 14a2 2 0 0 1 2-2h1v6H6a2 2 0 0 1-2-2v-2Zm16 0a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2v-2Z'],
+] as const;
 /** Colores del segundo cantante (tu amigo): oro y verde neón. */
 const NEON2_HIT = '#ffd84a';
 const NEON2_MISS = '#ff5ccd';
@@ -307,6 +320,17 @@ export function SingPractice({
   const celebrated = useRef(new Set<number>());
   const shownScore = useRef(0);
   const clock = useRef({ pos: 0, at: 0 });
+  /* 18-nov («la onda se resetea, los fotogramas se reinician, no es fluido»): VideoPanel pasa getVideo como una
+     función NUEVA en cada render (≈1 vez/s cantando) y estaba en las dependencias del bucle de dibujo: el bucle
+     entero se desmontaba y se volvía a montar, la cuerda (látigo) se aplanaba de golpe a la altura de la bola, las
+     estrellas cambiaban de sitio y se repetía el fotograma de calentamiento. Ahora las funciones del padre se leen
+     de una referencia, y la cuerda y el suavizado de la estela viven fuera del bucle (sobreviven a un remontaje). */
+  const getPositionRef = useRef(getPosition);
+  getPositionRef.current = getPosition;
+  const getVideoRef = useRef(getVideo);
+  getVideoRef.current = getVideo;
+  const ropesRef = useRef(new Map<string, { y: Float64Array; hist: { t: number; y: number }[] }>());
+  const trailFiltRef = useRef(new Map<string, { a: number; b: number } | null>());
   /** Tú: la bola de tu voz y cómo se sigue tu micro. */
   const vs = useRef<BallState>(newBall());
   /* Estilo osu!: notas ya juzgadas, juicios en pantalla, destellos, combo y energía. */
@@ -394,7 +418,12 @@ export function SingPractice({
     };
   }, [active]);
   const [fullscreen, setFullscreen] = useState(false);
+  /** Panel «Micrófono y voz» (antes tres tarjetas fijas bajo el escenario). */
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [recordVoice, setRecordVoice] = useState(recordVoiceOn);
   const songEnd = line.length ? line[line.length - 1]![1] : 0;
+  /** El récord de esta canción (se recalcula al acabar cada intento). */
+  const best = useMemo(() => songBest(title || 'Canción'), [title, summary]);
 
   const range = useMemo(() => {
     const ms = line.map((n) => n[2]).sort((a, b) => a - b);
@@ -595,6 +624,9 @@ export function SingPractice({
     getReference: () => getSongStream?.() ?? null,
     getStream: () => (phoneOf(1) ? phoneMics.stream(1) : null),
   });
+  // Nombre de la canción para la grabación opcional de tu voz.
+  const setRecordLabel = voice.setRecordLabel;
+  useEffect(() => setRecordLabel(title || 'Canción'), [title, setRecordLabel]);
 
   // La bola se ajusta a tu voz (prueba de voz): se rehace al cambiar el perfil, fuera de la canción.
   const fit = useMemo(() => voiceSettings(voice.profile), [voice.profile]);
@@ -689,6 +721,15 @@ export function SingPractice({
     let lastHud = 0;
     let lastFrame = performance.now();
     const glowOf = (c: string) => (GLOW_CACHE[c] ??= makeGlow(c));
+    // Dyli como bola: sus fotogramas se pintan una vez aquí (después, cada fotograma solo copia una imagen).
+    let dyliFrames: DyliBallFrames | null = null;
+    try {
+      dyliFrames = dyliBallFrames(Math.round(DYLI_BALL * Math.min(2, window.devicePixelRatio || 1)));
+    } catch {
+      dyliFrames = null;
+    }
+    const rim = SKIN_PALETTE[getDyliSkin()].rimA;
+    const dyliTrail = '#' + rim.map((c) => Math.round(Math.max(0, Math.min(1, c)) * 255).toString(16).padStart(2, '0')).join('');
     /** Fondo de estrellas: posición (0-1) y profundidad (las cercanas brillan más y van más rápido). */
     let bgCache: HTMLCanvasElement | null = null;
     const gradCache = new Map<string, CanvasGradient>();
@@ -721,7 +762,7 @@ export function SingPractice({
     /* La estela se suaviza AL GUARDAR cada punto (dos etapas de 50 ms, sin mirar al futuro) y luego ya no cambia:
        antes se re-suavizaba entera en cada fotograma y el tramo junto a la bola cambiaba de forma sin parar
        (se veía «ondular» muy rápido). Ahora cada punto, una vez pintado, se queda quieto. */
-    const trailFilt = new Map<string, { a: number; b: number } | null>();
+    const trailFilt = trailFiltRef.current;
     /* La estela como CUERDA (lo que pidió el usuario, con imágenes de ondas de referencia: un látigo, «que se mueva
        entera», ondas largas y redondas como la roja, recta y quieta al sostener una nota). La punta va atada a la
        bola (tu voz); cada trozo sigue al de delante con un retraso suave, así cada cambio de nota viaja como una onda
@@ -742,7 +783,7 @@ export function SingPractice({
        con esquina en la punta (el nodo junto a la bola, de media 4,5 px fuera de donde estuvo la bola). La bola ya es una
        curva suave (dos muelles críticos con tope suave), así que el látigo repite SU trayectoria tal cual: la onda nace
        en la bola y viaja entera hasta la cola. Medido (scratchpad rope.mjs): desvío en la punta 4,5 → 0 px. */
-    const ropes = new Map<string, { y: Float64Array; hist: { t: number; y: number }[] }>();
+    const ropes = ropesRef.current;
     /* 14-nov: `now` es la hora del fotograma (la de requestAnimationFrame, la misma que `dt`), no performance.now():
        esa cambia según lo que tarde el resto del dibujo, y como la onda corre ~1700 px/s, 2 ms de diferencia entre
        fotogramas la movían 3-4 px adelante y atrás: un temblor que se veía como «la onda no termina / se traba». */
@@ -915,7 +956,7 @@ export function SingPractice({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       // Reloj suave: avanza solo a 60 fps y se acerca poco a poco a la posición real del audio.
-      const actual = getPosition();
+      const actual = getPositionRef.current();
       let pos: number;
       if (!playing) pos = actual;
       else {
@@ -1078,7 +1119,7 @@ export function SingPractice({
       ctx.globalCompositeOperation = 'source-over';
       ctx.fillStyle = '#0c0a09';
       ctx.fillRect(0, 0, W, H);
-      const video = getVideo?.();
+      const video = getVideoRef.current?.();
       if (video && video.readyState >= 2 && video.videoWidth) {
         const scale = Math.max(W / video.videoWidth, H / video.videoHeight);
         const vw = video.videoWidth * scale;
@@ -1454,7 +1495,8 @@ export function SingPractice({
         };
         // Siempre el mismo neón (no cambia al acertar ni se apaga en silencio: el usuario lo quiere constante):
         // dos resplandores sumados como luz, el tubo de color y un núcleo blanco.
-        const neon = S.miss;
+        // Tu estela es el agua de Dyli (perla lila/menta de su variante); la del amigo conserva su neón.
+        const neon = S.key === 'me' ? dyliTrail : S.miss;
         ctx.globalCompositeOperation = 'lighter';
         ctx.fillStyle = fadeOf(neon, 0.12);
         // Más gruesa (núcleo 10 px, antes 6,5): el usuario la veía demasiado fina.
@@ -1479,6 +1521,33 @@ export function SingPractice({
       const gs = r * (hitNow ? 6 : 4.5);
       ctx.drawImage(glowOf(hitNow ? S.hit : singing ? S.miss : '#e7e5e4'), nowX - gs / 2, by - gs / 2, gs, gs);
       ctx.globalCompositeOperation = 'source-over';
+      if (S.key === 'me' && dyliFrames) {
+        // Dyli ES la bola (19-nov, elegido por el usuario): una gota con ojos que, al cantar, se vuelven onda.
+        // Se estira en la dirección en que se mueve y tiembla como gelatina al pararse (muelle). Solo copia imágenes
+        // pintadas al empezar: no gasta GPU por fotograma.
+        const st = ((v as unknown as { dyli?: { py: number; vy: number; sq: number; sv: number; blinkAt: number } }).dyli ??= { py: by, vy: 0, sq: 0, sv: 0, blinkAt: nowMs + 2500 });
+        const vy = (by - st.py) / dt;
+        st.py = by;
+        st.vy += (Math.max(-2500, Math.min(2500, vy)) - st.vy) * Math.min(1, dt * 14);
+        const target = Math.min(0.34, Math.abs(st.vy) / 650);
+        st.sv += ((target - st.sq) * 190 - st.sv * 13) * dt;
+        st.sq += st.sv * dt;
+        let frame = dyliFrames.calm;
+        if (singing) frame = (hitNow ? dyliFrames.hit : dyliFrames.sing)[Math.floor(nowMs / 75) % 6]!;
+        else if (nowMs > st.blinkAt) {
+          frame = dyliFrames.blink;
+          if (nowMs > st.blinkAt + 130) st.blinkAt = nowMs + 2200 + Math.random() * 3500;
+        }
+        const k = 1 + st.sq;
+        ctx.save();
+        ctx.translate(nowX, by);
+        ctx.rotate(Math.atan2(st.vy, 320) * 0.85);
+        ctx.scale(k, 1 / Math.sqrt(k));
+        ctx.globalAlpha = singing ? 1 : 0.9;
+        ctx.drawImage(frame, -DYLI_BALL / 2, -DYLI_BALL / 2, DYLI_BALL, DYLI_BALL);
+        ctx.restore();
+        ctx.globalAlpha = 1;
+      } else {
       ctx.globalAlpha = singing ? 1 : 0.55;
       // Bola de neón: núcleo blanco con un aro del color de la estela.
       /* sin shadowBlur: carísimo por fotograma */
@@ -1491,6 +1560,7 @@ export function SingPractice({
       ctx.stroke();
       /* sin shadowBlur: carísimo por fotograma */
       ctx.globalAlpha = 1;
+      }
       // Polvo de estrellas: chispas finas que se desprenden de la bola mientras cantas.
       if (singing && playing && nowMs - ((v as unknown as { sparkAt?: number }).sparkAt ?? 0) > 45) {
         (v as unknown as { sparkAt?: number }).sparkAt = nowMs;
@@ -1680,7 +1750,7 @@ export function SingPractice({
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scorer, friendScorer, friendLat, meLat, active, playing, line, range, getPosition, getVideo, summary]);
+  }, [scorer, friendScorer, friendLat, meLat, active, playing, line, range, summary]);
 
   // Letra: la línea de ahora (rellenándose) y la siguiente.
   const pos = hud.pos;
@@ -1736,10 +1806,70 @@ export function SingPractice({
           {upcoming && <div className="sing-next">{upcoming.words.map((w) => w.word).join(' ')}</div>}
         </div>
         {!active && !summary && (
-          <button className="sing-start" onClick={() => void startSinging()}>
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden><path fill="currentColor" d="M12 14a3.5 3.5 0 0 0 3.5-3.5v-5a3.5 3.5 0 1 0-7 0v5A3.5 3.5 0 0 0 12 14Zm6-3.5a6 6 0 0 1-12 0H4.3a7.7 7.7 0 0 0 6.85 7.65V21h1.7v-2.85a7.7 7.7 0 0 0 6.85-7.65H18Z" /></svg>
-            Empezar a cantar
-          </button>
+          /* 18-nov: pantalla de inicio tipo juego (elegida por el usuario): la canción y su récord, con quién cantas en
+             tres botones grandes, dificultad y voz guía, y un solo botón para empezar. Lo del micro, en «Micrófono y voz». */
+          <div className="kara-lobby">
+            <div className="kara-card">
+              <span className="kara-eyebrow">Karaoke</span>
+              <h2 className="kara-title" title={title}>{title || 'Canción'}</h2>
+              <div className="kara-chips">
+                {best ? (
+                  <span className="kara-chip kara-chip-gold">
+                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4ZM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7" /></svg>
+                    Récord {best.score.toLocaleString('es')} · {best.name} <span className="kara-stars">{'★'.repeat(best.stars)}</span>
+                  </span>
+                ) : (
+                  <span className="kara-chip">Aún sin récord: ¡estrénala!</span>
+                )}
+                <span className="kara-chip">{line.length} notas · {Math.max(1, Math.round((songEnd - line[0]![0]) / 60))} min</span>
+              </div>
+              <div className="kara-modes" role="radiogroup" aria-label="Con quién cantas">
+                {SING_MODES.map(([m, t, sub, icon]) => (
+                  <button key={m} role="radio" aria-checked={singMode === m} className={`kara-mode ${singMode === m ? 'on' : ''}`} onClick={() => void chooseMode(m)}>
+                    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={icon} /></svg>
+                    <span className="kara-mode-title">{t}</span>
+                    <span className="kara-mode-sub">{sub}</span>
+                  </button>
+                ))}
+              </div>
+              {roomError && <span className="kara-hint kara-hint-warn">{roomError}</span>}
+              {singMode === 'phones' && <span className="kara-hint">Escanea el código QR de abajo con el móvil.</span>}
+              <div className="kara-options">
+                <div className="kara-opt">
+                  <span className="kara-label">Dificultad</span>
+                  <div className="kara-pills" role="group" aria-label="Dificultad">
+                    {(Object.keys(SING_LEVEL_LABEL) as SingLevel[]).map((l) => (
+                      <button key={l} className={level === l ? 'on' : ''} onClick={() => setLevel(l)} title={l === 'facil' ? 'Un semitono de margen' : l === 'media' ? '60 cents de margen' : '35 cents: hay que clavarla'}>{SING_LEVEL_LABEL[l]}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="kara-opt">
+                  <span className="kara-label">Voz original</span>
+                  <div className="kara-pills" role="group" aria-label="Voz original">
+                    {([[0, 'Sin voz'], [0.25, 'De guía'], [1, 'Con voz']] as const).map(([v, label]) => (
+                      <button key={label} className={Math.abs(guide - v) < 0.01 ? 'on' : ''} onClick={() => onGuide(v)}>{label}</button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <button className="kara-go" onClick={() => void startSinging()}>
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden><path fill="currentColor" d="M12 14a3.5 3.5 0 0 0 3.5-3.5v-5a3.5 3.5 0 1 0-7 0v5A3.5 3.5 0 0 0 12 14Zm6-3.5a6 6 0 0 1-12 0H4.3a7.7 7.7 0 0 0 6.85 7.65V21h1.7v-2.85a7.7 7.7 0 0 0 6.85-7.65H18Z" /></svg>
+                Empezar a cantar
+              </button>
+              <div className="kara-foot">
+                <span className="kara-mic" title="Habla o canta: la barra se mueve si el micro te oye">
+                  <span className="kara-mic-dot" />
+                  <span className="kara-mic-name">{phones.some((p) => p.player === 1) ? `Canta el móvil de ${phones.find((p) => p.player === 1)!.name}` : voice.using ?? meters.label ?? 'Micro del PC'}</span>
+                  <span className="kara-mic-meter" aria-hidden><i style={{ transform: `scaleX(${Math.min(1, Math.max(meters.levels[0], meters.levels[1]))})` }} /></span>
+                </span>
+                {voiceFilter || voice.profile ? <span className="kara-ok">Voz ajustada</span> : <span className="kara-hint">Consejo: haz el tutorial de voz</span>}
+                <button className="kara-gear" onClick={() => setSettingsOpen(true)}>
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
+                  Micrófono y voz
+                </button>
+              </div>
+            </div>
+          </div>
         )}
         {summary && (
           <div className="sing-summary">
@@ -1769,94 +1899,42 @@ export function SingPractice({
         )}
       </div>
 
-      <div className="sing-setup">
-        {/* 1 · Cómo cantas */}
-        <section className="sing-card">
-          <header className="sing-card-head">
-            <span className="sing-step">1</span>
-            <div>
-              <h4>Cómo quieres cantar</h4>
-              <span className="muted">Elige antes de empezar</span>
-            </div>
-          </header>
-          <div className="sing-field">
-            <span className="sing-label">Dificultad</span>
-            <div className="seg sing-seg" role="group" aria-label="Dificultad">
-              {(Object.keys(SING_LEVEL_LABEL) as SingLevel[]).map((l) => (
-                // Cambiarla cantando reiniciaba la puntuación a media canción: se elige antes de empezar.
-                <button key={l} className={level === l ? 'active' : ''} onClick={() => setLevel(l)} disabled={active} title={active ? 'Termina la canción (■) para cambiarla' : undefined}>{SING_LEVEL_LABEL[l]}</button>
-              ))}
-            </div>
-            <span className="sing-hint">{active ? 'Cantando: la dificultad se cambia al terminar (■).' : level === 'facil' ? 'Te da por buena la nota con un semitono de margen.' : level === 'media' ? 'Margen de 60 cents: un poco de exigencia.' : 'Margen de 35 cents: hay que clavar la nota.'}</span>
-          </div>
-          <div className="sing-field">
-            <span className="sing-label">Voz original</span>
-            <div className="seg sing-seg" role="group" aria-label="Voz original">
-              {[
-                [0, 'Sin voz'],
-                [0.25, 'De guía'],
-                [1, 'Con voz'],
-              ].map(([v, label]) => (
-                <button key={label} className={Math.abs(guide - (v as number)) < 0.01 ? 'active' : ''} onClick={() => onGuide(v as number)}>{label}</button>
-              ))}
-            </div>
-            <span className="sing-hint">{guide < 0.01 ? 'Solo la música: el cantante eres tú.' : guide < 0.5 ? 'La voz original muy bajita, para no perderte.' : 'La canción completa, con su voz.'}</span>
-          </div>
-        </section>
-
-        {/* 2 · Con quién */}
-        <section className="sing-card">
-          <header className="sing-card-head">
-            <span className="sing-step">2</span>
-            <div>
-              <h4>Con quién cantas</h4>
-              <span className="muted">Solo, con tu móvil o con un amigo</span>
-            </div>
-          </header>
-          <div className="sing-modes" role="radiogroup" aria-label="Con quién cantas">
-            {(
-              [
-                ['solo', 'Solo', 'Con el micro del PC', <path key="i" d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-7 9a7 7 0 0 0 14 0M12 19v2" />],
-                ['phones', 'Móvil', 'Tu móvil como micro · hasta 2', <path key="i" d="M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5ZM11 18.5h2" />],
-                ['discord', 'Dúo online', 'Tu amigo por Discord', <path key="i" d="M4 14v-2a8 8 0 0 1 16 0v2M4 14a2 2 0 0 1 2-2h1v6H6a2 2 0 0 1-2-2v-2Zm16 0a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2v-2Z" />],
-              ] as const
-            ).map(([m, title, sub, icon]) => (
-              <button
-                key={m}
-                role="radio"
-                aria-checked={singMode === m}
-                className={`sing-mode ${singMode === m ? 'on' : ''}`}
-                onClick={() => void chooseMode(m)}
-                disabled={active}
-                title={active ? 'Termina la canción (■) para cambiarlo' : undefined}
-              >
-                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
-                <span className="sing-mode-title">{title}</span>
-                <span className="sing-mode-sub">{sub}</span>
+      {settingsOpen && !active && (
+        <div className="kara-sheet-backdrop" onClick={() => setSettingsOpen(false)}>
+          <aside className="kara-sheet" role="dialog" aria-label="Micrófono y voz" onClick={(e) => e.stopPropagation()}>
+            <header className="kara-sheet-head">
+              <h3>Micrófono y voz</h3>
+              <button className="kara-close" onClick={() => setSettingsOpen(false)} aria-label="Cerrar">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
               </button>
-            ))}
-          </div>
-          {singMode === 'discord' && (
-            <label className="sing-field sing-lag" title="Lo que tarda la llamada: tu amigo canta lo que oye con retraso. Si sus notas siempre salen tarde, súbelo.">
-              <span className="sing-label">Retraso de la llamada · {Math.round(friendLatency * 1000)} ms</span>
-              <input type="range" min={0} max={0.8} step={0.05} value={friendLatency} onChange={(e) => setFriendLatency(Number(e.target.value))} disabled={active} />
-              <span className="sing-hint">Los dos con auriculares, para que cada voz vaya a su bola.</span>
+            </header>
+            {singMode === 'discord' && (
+              <label className="sing-field sing-lag" title="Lo que tarda la llamada: tu amigo canta lo que oye con retraso. Si sus notas siempre salen tarde, súbelo.">
+                <span className="sing-label">Retraso de la llamada · {Math.round(friendLatency * 1000)} ms</span>
+                <input type="range" min={0} max={0.8} step={0.05} value={friendLatency} onChange={(e) => setFriendLatency(Number(e.target.value))} />
+                <span className="sing-hint">Los dos con auriculares, para que cada voz vaya a su bola.</span>
+              </label>
+            )}
+            <label className="sing-switch" title="Al terminar, guarda un WAV con tu micro y la canción en Documentos > iMelody > Muestras">
+              <input
+                type="checkbox"
+                checked={recordVoice}
+                onChange={(e) => {
+                  setRecordVoice(e.target.checked);
+                  try {
+                    localStorage.setItem(RECORD_VOICE_KEY, e.target.checked ? '1' : '0');
+                  } catch {
+                    /* nada */
+                  }
+                }}
+              />
+              <span className="sing-switch-track" aria-hidden />
+              <span>Guardar mi voz para mejorar la detección</span>
             </label>
-          )}
-          {active && <span className="sing-hint">Cantando: para cambiar con quién cantas, termina la canción (■).</span>}
-          {roomError && <span className="sing-hint sing-hint-warn">{roomError}</span>}
-          {singMode === 'phones' && <span className="sing-hint">Abajo tienes el código QR para conectar el móvil.</span>}
-        </section>
-
-        {/* 3 · Micrófono */}
-        <section className="sing-card">
-          <header className="sing-card-head">
-            <span className="sing-step">3</span>
-            <div>
-              <h4>Micrófono</h4>
-              <span className="muted">{phones.some((p) => p.player === 1) ? 'Canta el móvil conectado' : 'El del PC'}</span>
-            </div>
-          </header>
+            <span className="sing-hint">
+              {recordVoice ? 'Al terminar cada canción se guarda tu micro (y la canción) en Documentos › iMelody › Muestras. Solo en este PC.' : 'Apagado: no se graba nada.'}
+            </span>
+            <h4 className="kara-sheet-sub">Micrófono</h4>
           {phones.some((p) => p.player === 1) ? (
             <p className="sing-hint">
               Ahora canta <b>{phones.find((p) => p.player === 1)!.name}</b> desde su móvil. Cierra la sala para volver al micro del PC.
@@ -2015,8 +2093,9 @@ export function SingPractice({
               </div>
             </>
           )}
-        </section>
-      </div>
+          </aside>
+        </div>
+      )}
 
       {singMode === 'phones' && phoneRoom && (
         <section className="sing-card phone-room">

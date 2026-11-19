@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { key, parseNote, type Key, type Note, type Mode } from '@imelody/core';
 import { INSTRUMENTS } from '@imelody/audio';
 import { ListenPanel } from './components/ListenPanel';
+import { WorksPanel } from './components/WorksPanel';
+import { InstIcon, type SheetRequest } from './components/SheetPanel';
+import { type MyInstrument, MY_INSTRUMENTS, SECTION_INSTRUMENT, getMyInstrument, instrumentInfo, useMyInstrument } from './myInstrument';
 import { SheetPanel } from './components/SheetPanel';
 import { VideoPanel } from './components/VideoPanel';
 import { ExplorePanel } from './components/ExplorePanel';
@@ -9,7 +12,6 @@ import { TabsPanel } from './components/TabsPanel';
 import { Icon } from './icons';
 import { DesktopBuddy } from './mascot/DesktopBuddy';
 import { Splash } from './mascot/Splash';
-import { PublishCard } from './components/PublishCard';
 import { mascot } from './mascot/store';
 import { ScalePanel } from './components/ScalePanel';
 import { InstrumentPanel } from './components/InstrumentPanel';
@@ -29,46 +31,46 @@ const TONICS: { label: string; note: Note }[] = [
   'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'Db', 'Ab', 'Eb', 'Bb', 'F',
 ].map((s) => ({ label: s, note: parseNote(s)! }));
 
-type Tab = 'tuner' | 'listen' | 'explore' | 'sheets' | 'tabs' | 'videos' | 'scales' | 'instruments' | 'circle' | 'progressions' | 'melody' | 'midi' | 'score' | 'song';
+type Tab = 'works' | 'tuner' | 'listen' | 'explore' | 'sheets' | 'tabs' | 'videos' | 'scales' | 'instruments' | 'circle' | 'progressions' | 'melody' | 'midi' | 'score' | 'song';
 
-/* 17-nov: el menú, por lo que más se usa. Primero las canciones (vídeos, karaoke, acordes), luego tocar con tu
-   instrumento (con el afinador al lado, antes solo en un grupo aparte al final), crear y aprender. */
-const TAB_GROUPS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
-  {
-    title: 'Canciones',
-    tabs: [
-      { id: 'videos', label: 'Vídeos y canciones' },
-      { id: 'explore', label: 'Explorar canciones' },
-      { id: 'sheets', label: 'Leer partituras' },
-      { id: 'tabs', label: 'Tablaturas' },
-    ],
-  },
-  {
-    title: 'Tocar',
-    tabs: [
-      { id: 'listen', label: 'Escuchar instrumento' },
-      { id: 'tuner', label: 'Afinador' },
-      { id: 'midi', label: 'Teclado MIDI' },
-    ],
-  },
-  {
-    title: 'Crear',
-    tabs: [
-      { id: 'progressions', label: 'Progresiones' },
-      { id: 'melody', label: 'Melodías' },
-      { id: 'score', label: 'Escribir partitura' },
-      { id: 'song', label: 'Compositor' },
-    ],
-  },
-  {
-    title: 'Aprender',
-    tabs: [
-      { id: 'scales', label: 'Escalas y acordes' },
-      { id: 'instruments', label: 'Instrumentos' },
-      { id: 'circle', label: 'Círculo de quintas' },
-    ],
-  },
-];
+/* 18-nov: el menú se organiza por el instrumento que TOCAS (elegido arriba del menú). Primero lo tuyo (tus obras, ya
+   abiertas en la vista de tu instrumento, y lo que necesitas para tocar), luego la biblioteca de donde salen las
+   obras, y crear y aprender. Antes eran 14 secciones sueltas y una partitura, su tablatura y su piano vivían en
+   sitios distintos. */
+function tabGroups(inst: MyInstrument): { title: string; tabs: { id: Tab; label: string }[] }[] {
+  const info = instrumentInfo(inst);
+  const play: { id: Tab; label: string }[] = [{ id: 'works', label: `Obras ${info.of}` }];
+  if (inst === 'piano') play.push({ id: 'midi', label: 'Teclado MIDI' });
+  if (inst !== 'piano' && inst !== 'voice') play.push({ id: 'tuner', label: 'Afinador' });
+  if (inst !== 'voice') play.push({ id: 'listen', label: 'Tocar libre' });
+  const library: { id: Tab; label: string }[] = [
+    { id: 'videos', label: inst === 'voice' ? 'Vídeos y karaoke' : 'Vídeos' },
+    { id: 'sheets', label: 'Partituras' },
+    { id: 'explore', label: 'Canciones con acordes' },
+  ];
+  if (info.tuning && inst !== 'violin') library.push({ id: 'tabs', label: 'Tablaturas' });
+  return [
+    { title: info.label, tabs: play },
+    { title: 'Biblioteca', tabs: library },
+    {
+      title: 'Crear',
+      tabs: [
+        { id: 'progressions', label: 'Progresiones' },
+        { id: 'melody', label: 'Melodías' },
+        { id: 'score', label: 'Escribir partitura' },
+        { id: 'song', label: 'Compositor' },
+      ],
+    },
+    {
+      title: 'Aprender',
+      tabs: [
+        { id: 'scales', label: 'Escalas y acordes' },
+        { id: 'instruments', label: 'Instrumentos' },
+        { id: 'circle', label: 'Círculo de quintas' },
+      ],
+    },
+  ];
+}
 
 const ZOOM_KEY = 'imelody.zoom';
 const ZOOM_STEPS = [0.9, 1, 1.1, 1.2, 1.3, 1.45];
@@ -100,14 +102,28 @@ export function App() {
   const [mode, setMode] = useState<Mode>('major');
   const [tempo, setTempo] = useState(110);
   // Se abre donde lo dejaste (antes siempre en «Escuchar instrumento»).
+  const [myInst, setMyInst] = useMyInstrument();
+  const TAB_GROUPS = tabGroups(myInst);
   const [tab, setTab] = useState<Tab>(() => {
     try {
       const t = localStorage.getItem('imelody.tab') as Tab | null;
-      return t && TAB_GROUPS.some((g) => g.tabs.some((x) => x.id === t)) ? t : 'videos';
+      return t && tabGroups(getMyInstrument()).some((g) => g.tabs.some((x) => x.id === t)) ? t : 'works';
     } catch {
-      return 'videos';
+      return 'works';
     }
   });
+  // Otro instrumento: si su menú no tiene la sección abierta, a sus obras; y la app suena con él.
+  const firstInstRun = useRef(true);
+  useEffect(() => {
+    if (firstInstRun.current) firstInstRun.current = false;
+    else {
+      const snd = SECTION_INSTRUMENT[myInst].sound;
+      if (snd) void changeInstrument(snd);
+    }
+    if (!tabGroups(myInst).some((g) => g.tabs.some((x) => x.id === tab))) setTab('works');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myInst]);
+  const [videoRequest, setVideoRequest] = useState<{ id: string; n: number; tab?: string } | null>(null);
   useEffect(() => {
     try {
       localStorage.setItem('imelody.tab', tab);
@@ -117,13 +133,10 @@ export function App() {
   }, [tab]);
   // La app pesada se monta detrás de la pantalla de carga un poco después: así Dyli aparece fluido (antes el
   // montaje de todo a la vez trababa su animación de entrada).
+  // La pantalla de carga avisa cuando ya está pintada y animándose (sus animaciones van por la GPU y no se traban).
   const [booted, setBooted] = useState(false);
-  useEffect(() => {
-    const id = window.setTimeout(() => setBooted(true), 900);
-    return () => window.clearTimeout(id);
-  }, []);
   useEffect(() => window.imelodyDesktop?.onGoto?.((t) => setTab(t as Tab)), []);
-  const [sheetRequest, setSheetRequest] = useState<{ id: string; n: number; returnSongId?: string; returnTo?: 'videos' } | null>(null);
+  const [sheetRequest, setSheetRequest] = useState<SheetRequest | null>(null);
   /** Abrir una canción concreta de Explorar (p. ej. la de un vídeo) y poder volver a donde se estaba. */
   const [exploreRequest, setExploreRequest] = useState<{ id: string; returnTo: 'videos' | 'progressions' | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -252,6 +265,8 @@ export function App() {
         <div className="brand">
           <img className="logo" src={`${import.meta.env.BASE_URL}icon.svg`} alt="" aria-hidden />
           <h1>iMelody</h1>
+          {/* Dyli vive aquí, al lado del nombre (18-nov); con la app detrás, en el escritorio sobre la barra de tareas. */}
+          <DesktopBuddy docked />
         </div>
 
         {/* Solo lo que usa la pestaña abierta: la tonalidad en teoría y composición; el tempo donde se toca a tempo. */}
@@ -325,10 +340,21 @@ export function App() {
         )}
       </header>
 
-      <Splash />
+      <Splash onMountApp={() => setBooted(true)} />
       {booted && (
       <div className="workspace">
         <nav className="tabs" aria-label="Secciones">
+          <div className="inst-pick" role="radiogroup" aria-label="El instrumento que tocas">
+            <span className="tab-group-title">Yo toco</span>
+            <div className="inst-pick-row">
+              {MY_INSTRUMENTS.map((i) => (
+                <button key={i.id} role="radio" aria-checked={i.id === myInst} className={i.id === myInst ? 'active' : ''} onClick={() => setMyInst(i.id)} title={i.label}>
+                  <InstIcon id={i.id} size={18} />
+                </button>
+              ))}
+            </div>
+            <span className="inst-pick-name">{instrumentInfo(myInst).label}</span>
+          </div>
           {TAB_GROUPS.map((group) => (
             <div className="tab-group" key={group.title}>
               <div className="tab-group-title">{group.title}</div>
@@ -339,15 +365,12 @@ export function App() {
                   aria-current={tab === t.id ? 'page' : undefined}
                   onClick={() => setTab(t.id)}
                 >
-                  <Icon name={t.id} />
+                  {t.id === 'works' ? <InstIcon id={myInst} /> : <Icon name={t.id} />}
                   {t.label}
                 </button>
               ))}
             </div>
           ))}
-          <PublishCard />
-          {/* Dyli, el asistente: abajo del menú, siempre a mano (con la app abierta vive aquí, no en el escritorio). */}
-          <DesktopBuddy docked />
         </nav>
 
         <main className="workspace-main">
@@ -384,10 +407,11 @@ export function App() {
             setTab('explore');
           }}
           onReturnVideos={() => setTab('videos')}
+          onReturnWorks={() => setTab('works')}
         />
       </div>
       <div style={{ display: tab === 'videos' ? undefined : 'none' }}>
-        <VideoPanel active={tab === 'videos'} onShow={() => setTab('videos')} onOpenProgressions={() => setTab('progressions')} onOpenTabs={() => setTab('tabs')} onOpenExplore={(songId) => {
+        <VideoPanel active={tab === 'videos'} openRequest={videoRequest} onReturnWorks={() => setTab('works')} onShow={() => setTab('videos')} onOpenProgressions={() => setTab('progressions')} onOpenTabs={() => setTab('tabs')} onOpenExplore={(songId) => {
             setExploreRequest(songId ? { id: songId, returnTo: 'videos' } : null);
             setTab('explore');
           }}
@@ -396,6 +420,19 @@ export function App() {
             setTab('sheets');
           }} />
       </div>
+      {tab === 'works' && (
+        <WorksPanel
+          onOpenScore={(id) => {
+            setSheetRequest((r) => ({ id, n: (r?.n ?? 0) + 1, returnTo: 'works' }));
+            setTab('sheets');
+          }}
+          onOpenVideo={(id) => {
+            setVideoRequest((r) => ({ id, n: (r?.n ?? 0) + 1, tab: myInst === 'voice' ? 'sing' : 'scores' }));
+            setTab('videos');
+          }}
+          onGo={(t) => setTab(t)}
+        />
+      )}
       {tab === 'explore' && (
         <ExplorePanel
           onOpenProgressions={() => setTab('progressions')}

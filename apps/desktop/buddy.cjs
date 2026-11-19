@@ -8,8 +8,15 @@ const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, clipboard,
 const fs = require('fs');
 const path = require('path');
 
+/* 18-nov («que repose justo arriba de la barra de tareas, que no desaparezca del escritorio» + fluidez): la ventana de
+   Dyli ya no es una cajita que se mueve por la pantalla, sino una capa transparente del tamaño del área de trabajo
+   (todo menos la barra de tareas) que deja pasar los clics salvo sobre Dyli y su panel. Dyli se mueve DENTRO de la
+   página (transform, con decimales, a la frecuencia de la pantalla): la ventana nunca se mueve. W y H son la caja de
+   Dyli dentro de la página. */
 const W = 300;
-const H = 580;
+const H = 672; // 580 + 92 de margen abajo para que el slime no se corte (ver .dyli-desk padding-bottom)
+/** ¿La app está delante? (entonces Dyli vive en su barra de arriba) y dónde está su sitio allí (pantalla). */
+const front = { app: false, slot: null };
 /** Atajo global: grabar una idea desde cualquier programa (aunque iMelody no esté delante). */
 const RECORD_HOTKEY = 'CommandOrControl+Alt+R';
 /** Atajo global: hablarle a Dyli. */
@@ -68,17 +75,26 @@ function makeTray() {
   );
 }
 
+function layerDisplay() {
+  return win && !win.isDestroyed() ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay();
+}
+/* 18-nov: la capa cubre la pantalla ENTERA (también la barra de tareas): Dyli se apoya encima de la barra sin que su
+   base ni su brillo se corten en el borde (antes la capa acababa justo ahí y parecía meterse detrás). Los clics la
+   atraviesan, así que la barra se sigue usando igual. */
+function layerBounds() {
+  return layerDisplay().bounds;
+}
 function openBuddy() {
   if (win && !win.isDestroyed()) {
     win.showInactive();
     return;
   }
-  const { x, y } = placement();
+  const a = layerBounds();
   win = new BrowserWindow({
-    x,
-    y,
-    width: W,
-    height: H,
+    x: a.x,
+    y: a.y,
+    width: a.width,
+    height: a.height,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -100,16 +116,31 @@ function openBuddy() {
     },
   });
   // Por encima de las ventanas normales (también de FL Studio o del navegador).
-  win.setAlwaysOnTop(true, 'floating');
+  win.setAlwaysOnTop(true, 'screen-saver');
   win.setIgnoreMouseEvents(true, { forward: true });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { hash: 'dyli' });
-  win.once('ready-to-show', () => win && win.showInactive());
-  win.on('moved', () => {
+  win.once('ready-to-show', () => {
     if (!win) return;
-    const [bx, by] = win.getPosition();
-    writeState({ x: bx, y: by, h: H });
+    win.showInactive();
+    // Windows recorta al crearla las ventanas que tapan la barra de tareas: se vuelve a poner del tamaño de la pantalla.
+    const b = layerBounds();
+    win.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
   });
+  // Si cambia la pantalla (resolución, barra de tareas), la capa se ajusta.
+  const fit = () => {
+    if (!win || win.isDestroyed()) return;
+    const b = layerBounds();
+    win.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
+  };
+  screen.on('display-metrics-changed', fit);
+  // La barra de tareas también es «siempre encima»: al hacer clic en ella pasaba por delante de Dyli. Cada poco, la
+  // capa se vuelve a poner arriba (sin robar el foco).
+  const keepTop = setInterval(() => {
+    if (win && !win.isDestroyed() && win.isVisible()) win.moveTop();
+  }, 1500);
+  win.on('closed', () => clearInterval(keepTop));
   win.on('closed', () => {
+    screen.removeListener('display-metrics-changed', fit);
     closedAt = Date.now();
     win = null;
     if (tray) tray.destroy();
@@ -154,6 +185,11 @@ function closeBuddy() {
 let drag = null;
 let dragTimer = null;
 
+/* Paseo por el escritorio (18-nov): lo calcula la página en cada fotograma (desk/useDrift.ts; antes iba aquí con
+   setInterval y en Windows los temporizadores van a saltos de 15,6 ms: la ventana avanzaba a trompicones). Aquí solo se
+   coloca la ventana donde pide y se le dice el área de trabajo y dónde está el ratón. */
+const ORB_FROM_BOTTOM = 92 + 42; // centro del orbe desde el borde de abajo de la ventana (margen del slime + medio orbe)
+const driftState = { home: null, setAt: 0 };
 function registerBuddy(options) {
   hooks = { ...hooks, ...options };
   ipcMain.handle('buddy:toggle', () => {
@@ -185,10 +221,43 @@ function registerBuddy(options) {
     drag.x += Number(dx || 0);
     drag.y += Number(dy || 0);
     clearTimeout(dragTimer);
-    dragTimer = setTimeout(() => (drag = null), 400);
+    dragTimer = setTimeout(() => {
+      // Donde lo sueltas es su nueva casa; vuelve a pasear desde ahí.
+      if (drag) driftState.home = { x: Math.round(drag.x), y: Math.round(drag.y) };
+      drag = null;
+    }, 400);
     // Con el tamaño fijo en cada movimiento: en Windows con escalado (125 %), setPosition en una ventana transparente
     // la hacía crecer un píxel cada vez y, al arrastrar a Dyli, la ventana (y la tarjeta de la canción) se agrandaba.
     win.setBounds({ x: Math.round(drag.x), y: Math.round(drag.y), width: W, height: H });
+  });
+  // Paseo (desk/useDrift.ts): la página pide la posición en cada fotograma.
+  ipcMain.on('buddy:setpos', (e, x, y) => {
+    if (!win || e.sender !== win.webContents || drag) return;
+    const nx = Math.round(Number(x)), ny = Math.round(Number(y));
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+    driftState.setAt = Date.now();
+    win.setBounds({ x: nx, y: ny, width: W, height: H });
+  });
+  ipcMain.handle('buddy:drift-info', (e) => {
+    if (!win || e.sender !== win.webContents) return null;
+    const layer = win.getBounds();
+    const area = layerDisplay().workArea;
+    return { area, layer, cursor: screen.getCursorScreenPoint(), W, H, fromBottom: ORB_FROM_BOTTOM, appFront: front.app, slot: front.slot };
+  });
+  // La página de la capa dice si Dyli se ha ido a la app (llegó a su sitio de la barra) o ha vuelto al escritorio.
+  ipcMain.on('buddy:in-app', (e, inApp) => {
+    if (!win || e.sender !== win.webContents) return;
+    const m = hooks.mainWindow?.();
+    if (m && !m.isDestroyed()) m.webContents.send('app:dyli-here', !!inApp);
+  });
+  // La app dice dónde está el sitio de Dyli en su barra (px de la página → pantalla).
+  ipcMain.on('app:dyli-slot', (e, rect) => {
+    const m = hooks.mainWindow?.();
+    if (!m || m.isDestroyed() || e.sender !== m.webContents || !rect) return;
+    const cb = m.getContentBounds();
+    const z = m.webContents.getZoomFactor() || 1;
+    front.slot = { x: cb.x + (rect.x + rect.w / 2) * z, y: cb.y + (rect.y + rect.h / 2) * z, size: rect.h * z };
+    if (win && !win.isDestroyed()) win.webContents.send('buddy:app-front', front.app, front.slot);
   });
   // Con la app abierta Dyli está dentro de ella: la ventana del escritorio solo se abre al cerrar la app.
   registerHotkeys();
@@ -196,4 +265,16 @@ function registerBuddy(options) {
 
 const buddyWindow = () => (win && !win.isDestroyed() ? win : null);
 
-module.exports = { registerBuddy, openBuddy, closeBuddy, hideBuddy, buddyWindow, buddyClosedAt: () => closedAt };
+/** La app pasa delante (Dyli se va a su barra de arriba) o detrás (Dyli vuelve al escritorio). */
+function setAppFront(isFront) {
+  if (front.app === !!isFront) return;
+  front.app = !!isFront;
+  if (!front.app) {
+    // Se va del todo de la app al instante (la capa lo hace aparecer en su sitio y bajar a la barra de tareas).
+    const m = hooks.mainWindow?.();
+    if (m && !m.isDestroyed()) m.webContents.send('app:dyli-here', false);
+  }
+  if (win && !win.isDestroyed()) win.webContents.send('buddy:app-front', front.app, front.slot);
+}
+
+module.exports = { registerBuddy, openBuddy, closeBuddy, hideBuddy, buddyWindow, setAppFront, buddyClosedAt: () => closedAt };

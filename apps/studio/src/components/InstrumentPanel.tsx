@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { SECTION_INSTRUMENT, getMyInstrument } from '../myInstrument';
 import {
   type Key,
   type Note,
@@ -334,7 +335,8 @@ export function InstrumentPanel({ musicKey, onError }: { musicKey: Key; onError?
   const [rootLabel, setRootLabel] = useState('C');
   const [chordType, setChordType] = useState('major');
   const [scaleType, setScaleType] = useState('major');
-  const [instId, setInstId] = useState('guitar');
+  // Empieza en el instrumento que tocas.
+  const [instId, setInstId] = useState(() => SECTION_INSTRUMENT[getMyInstrument()].theory);
   const [labelMode, setLabelMode] = useState<LabelMode>('note');
 
   // Coherencia con la barra superior: al cambiar la tónica/el modo, el panel

@@ -79,7 +79,7 @@ type InstrumentPreset = InstrumentInfo & {
 const INSTRUMENT_PRESETS: InstrumentPreset[] = [
   // Volúmenes medidos (renderizando acordes en Electron): todos suenan parecido al piano, cuyas
   // muestras son mucho más bajas que las demás. Un limitador a la salida evita que saturen.
-  { id: 'piano', label: 'Piano de cola', samples: 'piano', release: 1.2, volumeDb: -6 },
+  { id: 'piano', label: 'Piano de cola', samples: 'piano', release: 1.2, volumeDb: -3.5 },
   { id: 'guitar-acoustic', label: 'Guitarra acústica', samples: 'guitar-acoustic', release: 1, volumeDb: -19 },
   { id: 'guitar-nylon', label: 'Guitarra clásica', samples: 'guitar-nylon', release: 1, volumeDb: -16 },
   { id: 'guitar-electric', label: 'Guitarra eléctrica', samples: 'guitar-electric', release: 0.8, volumeDb: -14 },
@@ -186,6 +186,8 @@ const presetOf = (id: string): InstrumentPreset => INSTRUMENT_MAP[id] ?? INSTRUM
 export async function prepareInstrument(id: string): Promise<void> {
   const preset = presetOf(id);
   if (!preset.samples) return;
+  // El piano tiene además sus capas suave y fuerte (si faltan, suena con la media).
+  if (preset.samples === 'piano') await Promise.all((['piano-soft', 'piano-loud'] as const).map((l) => loadSampleSet(l).catch(() => null)));
   try {
     await loadSampleSet(preset.samples);
   } catch (err) {
@@ -202,7 +204,9 @@ export function buildInstrument(Tone: ToneModule, id: string): Voice {
   let preset = presetOf(id);
   let voice: Voice;
   const buffers = preset.samples ? loadedSampleSet(preset.samples) : null;
-  if (preset.samples && buffers) {
+  if (preset.samples === 'piano' && buffers) {
+    voice = buildGrandPiano(Tone, buffers, preset.release);
+  } else if (preset.samples && buffers) {
     voice = new Tone.Sampler({ urls: buffers, release: preset.release, attack: 0 }) as unknown as Voice;
   } else {
     if (!preset.make) preset = INSTRUMENT_MAP[FALLBACK_SYNTH]!;
@@ -210,6 +214,84 @@ export function buildInstrument(Tone: ToneModule, id: string): Voice {
   }
   voice.volume.value = preset.volumeDb ?? -8;
   return adapted(id, voice);
+}
+
+/**
+ * Piano de cola «con vida» (18-nov). Antes: una sola capa de muestras, todas las notas con la misma fuerza y sin sala
+ * → sonaba plano. Ahora:
+ *  - tres capas grabadas (suave v4, media, fuerte v12 del Salamander): una nota suave es más oscura y redonda, una
+ *    fuerte más brillante, como en un piano real; entre capas se mezclan las dos vecinas;
+ *  - la fuerza también cambia el volumen con una curva de oído (no lineal);
+ *  - un poco de cuerpo en los graves y una sala (reverberación corta de auditorio) para que las notas respiren.
+ */
+function buildGrandPiano(Tone: ToneModule, mid: Record<string, AudioBuffer>, release: number): Voice {
+  const soft = loadedSampleSet('piano-soft');
+  const loud = loadedSampleSet('piano-loud');
+  const mk = (urls: Record<string, AudioBuffer>) => new Tone.Sampler({ urls, release, attack: 0 });
+  const layers = { soft: soft ? mk(soft) : null, mid: mk(mid), loud: loud ? mk(loud) : null };
+  const head = new Tone.Volume(0);
+  const body = new Tone.EQ3({ low: 1.5, mid: 0, high: -0.5, lowFrequency: 220, highFrequency: 4200 });
+  const reverb = new Tone.Reverb({ decay: 2.4, preDelay: 0.018, wet: 0.2 });
+  for (const l of Object.values(layers)) l?.connect(head);
+  head.chain(body, reverb);
+  /** Capas que suenan para una fuerza y con qué peso (las vecinas se mezclan). */
+  const blend = (v: number): [import('tone').Sampler, number][] => {
+    const out: [import('tone').Sampler, number][] = [];
+    if (!layers.soft || !layers.loud) return [[layers.mid, 1]];
+    if (v < 0.35) out.push([layers.soft, 1]);
+    else if (v < 0.55) {
+      const k = (v - 0.35) / 0.2;
+      out.push([layers.soft, 1 - k], [layers.mid, k]);
+    } else if (v < 0.72) out.push([layers.mid, 1]);
+    else if (v < 0.88) {
+      const k = (v - 0.72) / 0.16;
+      out.push([layers.mid, 1 - k], [layers.loud, k]);
+    } else out.push([layers.loud, 1]);
+    return out.filter(([, w]) => w > 0.02);
+  };
+  // Las capas están grabadas a distinto volumen (suave −4 dB, fuerte +4 dB respecto a la media): la curva lo compensa
+  // en parte para que la fuerza suene progresiva y no a saltos.
+  const gainOf = (v: number, layer: import('tone').Sampler) => {
+    const comp = layer === layers.soft ? 1.35 : layer === layers.loud ? 0.75 : 1;
+    return Math.min(1, comp * (0.18 + 0.82 * Math.pow(Math.max(0, Math.min(1, v)), 1.6)));
+  };
+  const all = () => Object.values(layers).filter((l): l is import('tone').Sampler => !!l);
+  const voice: Voice = {
+    triggerAttackRelease: (n, d, t, v = 0.7) => {
+      for (const [l, w] of blend(v)) l.triggerAttackRelease(n as never, d, t, gainOf(v, l) * w);
+      return voice;
+    },
+    triggerAttack: (n, t, v = 0.7) => {
+      for (const [l, w] of blend(v)) l.triggerAttack(n as never, t, gainOf(v, l) * w);
+      return voice;
+    },
+    triggerRelease: (n, t) => {
+      for (const l of all()) l.triggerRelease(n as never, t);
+      return voice;
+    },
+    releaseAll: (t) => {
+      for (const l of all()) l.releaseAll(t);
+      return voice;
+    },
+    get volume() {
+      return head.volume;
+    },
+    toDestination: () => {
+      reverb.toDestination();
+      return voice;
+    },
+    connect: (dest) => {
+      reverb.connect(dest);
+      return voice;
+    },
+    dispose: () => {
+      for (const l of all()) l.dispose();
+      head.dispose();
+      body.dispose();
+      reverb.dispose();
+    },
+  };
+  return voice;
 }
 
 /** Sol 3 (MIDI 55): por encima, una nota de bajo ya no suena a bajo. */
@@ -729,6 +811,27 @@ export class Player {
     }
 
     return this.runTransport(end);
+  }
+
+  /**
+   * Toca una interpretación: cada nota con su momento, su duración (ya alargada por el pedal) y su fuerza, en segundos
+   * desde ahora. Es lo que usan las partituras para sonar «tocadas» y no a metrónomo. Devuelve la duración total.
+   */
+  async playPerformance(notes: { midi: number; start: number; duration: number; velocity: number }[], opts: { instrument?: string } = {}): Promise<number> {
+    await this.start();
+    const voice = await this.voiceFor(opts.instrument);
+    this.resetTransport();
+    let end = 0;
+    for (const n of notes) {
+      const f = 440 * Math.pow(2, (n.midi - 69) / 12);
+      const d = Math.max(0.05, n.duration);
+      const v = Math.max(0.05, Math.min(1, n.velocity));
+      this.transport.schedule((time) => {
+        voice.triggerAttackRelease(f, d, time, v);
+      }, Math.max(0, n.start));
+      end = Math.max(end, n.start + d);
+    }
+    return this.runTransport(end + 1.2);
   }
 
   /**

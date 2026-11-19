@@ -56,6 +56,13 @@ export function pcSingerName(): string {
   }
 }
 
+/** El récord de una canción (o null si nadie la ha cantado). */
+export function songBest(song: string): ScoreEntry | null {
+  let best: ScoreEntry | null = null;
+  for (const e of load()) if (e.song === song && (!best || e.score > best.score)) best = e;
+  return best;
+}
+
 /** Puesto de un puntaje entre los de esa canción (1 = récord). */
 export function songRank(song: string, score: number): number {
   return load().filter((e) => e.song === song && e.score > score).length + 1;
@@ -127,7 +134,7 @@ export function KaraokeBoard({ song, present, onName }: { song: string; present:
   return (
     <section className="sing-card karaoke-board">
       <header className="sing-card-head">
-        <span className="sing-step">4</span>
+        <span className="sing-step kara-trophy" aria-hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4ZM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7" /></svg></span>
         <div>
           <h4>Noche de karaoke</h4>
           <span className="muted">Por turnos: cada uno elige su canción y compite por la tabla</span>

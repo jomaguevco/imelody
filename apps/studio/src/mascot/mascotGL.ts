@@ -47,6 +47,8 @@ export interface MascotGLParams {
   egg?: [number, number, number];
   /** Emociones en el cuerpo: [enfado 0-1 (se pone rojo), llanto 0-1 (lágrimas 3D), fase de las lágrimas 0-1]. */
   mood?: [number, number, number];
+  /** Traje: 0 pollito, 1 zorro, 2 pavo real, 3 oso. */
+  skin?: number;
 }
 
 const VS = `#version 300 es
@@ -77,6 +79,7 @@ uniform vec3 uShadow;
 uniform vec2 uBrow;
 uniform vec3 uEgg;
 uniform vec3 uMood;
+uniform float uSkin;
 
 mat3 rotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
 mat3 rotX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
@@ -191,6 +194,82 @@ float tearSDF(vec3 p, float side, float phase) {
   return length(d) - r;
 }
 
+// --- Trajes (18-nov): zorro, pavo real y oso, con el mismo cuerpo redondo de juguete de vinilo ---
+// Oreja puntiaguda: un elipsoide que se estrecha hacia la punta (corrección de Lipschitz con el 0,6).
+float pointyEar(vec3 e, vec3 r) {
+  float k = clamp((e.y + r.y) / (2.0 * r.y), 0.0, 1.0);
+  e.x /= mix(1.0, 0.28, k);
+  e.z /= mix(1.0, 0.5, k);
+  return sdEllipsoid(e, r) * 0.6;
+}
+float capsule(vec3 p, vec3 a, vec3 b, float r) {
+  vec3 pa = p - a, ba = b - a;
+  float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+  return length(pa - ba * h) - r;
+}
+// Materiales nuevos: 6 pelo claro (hocico, pecho, punta de la cola, interior de las orejas), 7 abanico del pavo real,
+// 8 bolitas de la cresta del pavo real.
+vec2 critterMap(vec3 q, vec3 f, float s, float body) {
+  vec2 res = vec2(body, 1.0);
+  float sway = sin(uTime * 1.7) * 0.12;
+  if (uSkin < 1.5) {
+    // ZORRO: orejas puntiagudas (se mueven con la «cresta»), hocico blanco, nariz negra y cola con la punta blanca.
+    for (int k = 0; k < 2; k++) {
+      float sd = k == 0 ? -1.0 : 1.0;
+      vec3 e = f - vec3(sd * 0.5, 0.86, -0.02);
+      e.xy = rot2(sd * (0.42 + uCrest.x * 0.25)) * e.xy;
+      float ear = pointyEar(e, vec3(0.24, 0.42, 0.13));
+      res.x = smin(res.x, ear * s, 0.06);
+    }
+    float muzzle = sdEllipsoid(f - vec3(0.0, -0.24, 0.84), vec3(0.26, 0.17, 0.3)) * s;
+    if (muzzle < res.x) res = vec2(muzzle, 6.0);
+    float nose = sdEllipsoid(f - vec3(0.0, -0.17 + uBeakOpen * 0.03, 1.12), vec3(0.075, 0.055, 0.06)) * s;
+    if (nose < res.x) res = vec2(nose, 2.0);
+    vec3 t = q - vec3(0.78, -0.5, -0.4);
+    t.xy = rot2(-0.75 + sway) * t.xy;
+    float tail = sdEllipsoid(t - vec3(0.0, 0.35, 0.0), vec3(0.26, 0.5, 0.26)) * s;
+    float tip = sdEllipsoid(t - vec3(0.0, 0.78, 0.0), vec3(0.18, 0.2, 0.18)) * s;
+    if (tail < res.x) res = vec2(smin(tail, res.x, 0.05), 1.0);
+    if (tip < res.x) res = vec2(tip, 6.0);
+  } else if (uSkin < 2.5) {
+    // PAVO REAL: pico pequeño, tres plumitas con bolita en la coronilla y el abanico de plumas detrás.
+    float up = sdEllipsoid(f - vec3(0.0, -0.17, 0.96), vec3(0.11, 0.06, 0.12));
+    float lo = sdEllipsoid(f - vec3(0.0, -0.23 - uBeakOpen * 0.06, 0.94), vec3(0.075, 0.04, 0.08));
+    float beak = min(up, lo) * s;
+    if (beak < res.x) res = vec2(beak, 2.0);
+    for (int k = -1; k <= 1; k++) {
+      float a = float(k) * 0.34 + uCrest.x * 0.3;
+      vec3 base = vec3(0.0, 0.92, 0.0);
+      vec3 tipP = base + vec3(sin(a) * 0.42, cos(a) * 0.42 + uCrest.y * 0.3, 0.02);
+      float stalk = capsule(f, base, tipP, 0.018) * s;
+      float ball = (length(f - tipP) - 0.075) * s;
+      res.x = min(res.x, stalk);
+      if (ball < res.x) res = vec2(ball, 8.0);
+    }
+    vec3 fp = q - vec3(0.0, 0.32, -0.72);
+    fp.xy = rot2(sway * 0.25) * fp.xy;
+    float fan = max(abs(fp.z) - 0.035, length(fp.xy) - 1.42) * s;
+    fan = max(fan, (-fp.y - 0.55) * s);
+    if (fan < res.x) res = vec2(fan, 7.0);
+  } else {
+    // OSO: orejas redondas (con el interior claro), hocico color miel y nariz negra.
+    for (int k = 0; k < 2; k++) {
+      float sd = k == 0 ? -1.0 : 1.0;
+      vec3 e = f - vec3(sd * 0.62, 0.72, 0.0);
+      e.xy = rot2(sd * uCrest.x * 0.15) * e.xy;
+      float ear = sdEllipsoid(e, vec3(0.25, 0.24, 0.15)) * s;
+      res.x = smin(res.x, ear, 0.05);
+      float inner = sdEllipsoid(e - vec3(0.0, -0.01, 0.08), vec3(0.14, 0.13, 0.08)) * s;
+      if (inner < res.x) res = vec2(inner, 6.0);
+    }
+    float muzzle = sdEllipsoid(f - vec3(0.0, -0.27, 0.82), vec3(0.3, 0.21, 0.26)) * s;
+    if (muzzle < res.x) res = vec2(muzzle, 6.0);
+    float nose = sdEllipsoid(f - vec3(0.0, -0.16 + uBeakOpen * 0.025, 1.06), vec3(0.1, 0.065, 0.07)) * s;
+    if (nose < res.x) res = vec2(nose, 2.0);
+  }
+  return res;
+}
+
 // Escena: x = distancia, y = material (1 cuerpo, 2 rojo: pico y cresta, 3 lágrima, 4 cáscara del huevo).
 // El pollito dentro del huevo al partirse: sale de la mitad de abajo creciendo hasta su sitio y tamaño normales.
 vec3 chickOff = vec3(0.0);
@@ -200,6 +279,15 @@ vec2 dyliMap(vec3 p) {
   float s = min(uSquash.x, uSquash.y);
   float body = (length(q) - 1.0) * s;
   vec3 f = faceInv * q;
+  if (uSkin > 0.5) {
+    vec2 r = critterMap(q, f, s, body);
+    if (uMood.y > 0.02) {
+      float ph = uMood.z;
+      float tear = min(tearSDF(q, -1.0, ph), tearSDF(q, 1.0, fract(ph + 0.45))) * s;
+      if (tear < r.x) r = vec2(tear, 3.0);
+    }
+    return r;
+  }
   // Pico: dos mitades (la de abajo baja al piar).
   float up = sdEllipsoid(f - vec3(0.0, -0.175, 0.955), vec3(0.155, 0.078, 0.115));
   float lo = sdEllipsoid(f - vec3(0.0, -0.252 - uBeakOpen * 0.08, 0.935), vec3(0.1, 0.048, 0.085));
@@ -363,7 +451,7 @@ void main() {
   }
 
   // Fuera de la caja que contiene a Dyli (cuerpo + cresta): solo el fondo.
-  if (uEgg.x < 0.5 && length(p2 - vec2(0.05, 0.25)) > 1.75 * max(uSquash.x, uSquash.y)) { outColor = bg; return; }
+  if (uEgg.x < 0.5 && length(p2 - vec2(0.05, 0.25)) > (uSkin > 0.5 ? 2.1 : 1.75) * max(uSquash.x, uSquash.y)) { outColor = bg; return; }
 
   vec3 ro = vec3(p2, 3.0);
   vec3 rd = vec3(0.0, 0.0, -1.0);
@@ -389,8 +477,12 @@ void main() {
   float mat = hit.y;
 
   // Material base.
-  vec3 albedo = mat > 3.5 ? vec3(0.93, 0.91, 0.87) : mat > 2.5 ? vec3(0.62, 0.8, 0.95) : mat > 1.5 ? vec3(0.80, 0.07, 0.13) : vec3(0.86, 0.84, 0.80);
-  float gloss = mat > 3.5 ? 55.0 : mat > 2.5 ? 140.0 : mat > 1.5 ? 70.0 : 34.0;
+  // Colores de cada traje: cuerpo, «acento» (pico, nariz) y pelo claro.
+  vec3 skinBody = uSkin < 0.5 ? vec3(0.86, 0.84, 0.80) : uSkin < 1.5 ? vec3(0.93, 0.5, 0.2) : uSkin < 2.5 ? vec3(0.1, 0.36, 0.72) : vec3(0.55, 0.36, 0.22);
+  vec3 skinAccent = uSkin < 0.5 ? vec3(0.80, 0.07, 0.13) : uSkin < 1.5 ? vec3(0.06, 0.05, 0.05) : uSkin < 2.5 ? vec3(0.78, 0.74, 0.62) : vec3(0.07, 0.05, 0.05);
+  vec3 skinLight = uSkin < 1.5 ? vec3(0.97, 0.95, 0.92) : vec3(0.88, 0.72, 0.52);
+  vec3 albedo = mat > 7.5 ? vec3(0.12, 0.55, 0.78) : mat > 6.5 ? vec3(0.1, 0.42, 0.3) : mat > 5.5 ? skinLight : mat > 3.5 ? vec3(0.93, 0.91, 0.87) : mat > 2.5 ? vec3(0.62, 0.8, 0.95) : mat > 1.5 ? skinAccent : skinBody;
+  float gloss = mat > 6.5 ? 90.0 : mat > 5.5 ? 22.0 : mat > 3.5 ? 55.0 : mat > 2.5 ? 140.0 : mat > 1.5 ? ((uSkin > 0.5 && uSkin < 1.5) || uSkin > 2.5 ? 120.0 : 70.0) : 34.0;
   float coat = mat > 2.5 && mat < 3.5 ? 2.2 : 1.0;
   vec3 emit = vec3(0.0);
   if (mat > 3.5) {
@@ -415,6 +507,28 @@ void main() {
     }
   }
   if (mat > 2.5 && mat < 3.5) emit += vec3(0.25, 0.35, 0.45) * pow(1.0 - max(dot(n, v), 0.0), 2.0);
+  if (mat > 6.5 && mat < 7.5) {
+    // Abanico: plumas en rayos y, en dos anillos, ocelos (azul oscuro, turquesa, bronce) sobre verde.
+    vec3 fq = pos / vec3(uSquash.x, uSquash.y, uSquash.x) - vec3(0.0, 0.32, -0.72);
+    float r = length(fq.xy);
+    float ang = atan(fq.x, fq.y);
+    float nF = 15.0;
+    float fu = fract((ang / 3.14159 * 0.5 + 0.5) * nF) - 0.5;
+    vec3 green = mix(vec3(0.06, 0.32, 0.22), vec3(0.2, 0.55, 0.3), smoothstep(0.3, 1.4, r));
+    albedo = green * (0.8 + 0.25 * cos(fu * 6.283));
+    for (int k = 0; k < 2; k++) {
+      float ringR = k == 0 ? 1.18 : 0.78;
+      float off = k == 0 ? 0.0 : 0.5;
+      float c2 = (ang / 3.14159 * 0.5 + 0.5) * nF + off;
+      float u2 = (fract(c2) - 0.5) * (ringR * 6.283 / nF);
+      vec2 d = vec2(u2, r - ringR) / vec2(1.0, 1.25);
+      float dd = length(d);
+      albedo = mix(albedo, vec3(0.75, 0.55, 0.2), 1.0 - smoothstep(0.1, 0.115, dd));
+      albedo = mix(albedo, vec3(0.1, 0.65, 0.65), 1.0 - smoothstep(0.075, 0.088, dd));
+      albedo = mix(albedo, vec3(0.04, 0.08, 0.35), 1.0 - smoothstep(0.042, 0.052, dd));
+    }
+    albedo *= 0.75 + 0.25 * smoothstep(1.42, 1.2, r);
+  }
   if (mat < 1.5) {
     vec3 cpos = uEgg.x > 0.5 ? (pos - chickOff) / chickSc : pos;
     vec3 q = cpos / vec3(uSquash.x, uSquash.y, uSquash.x);
@@ -463,6 +577,31 @@ void main() {
         }
       }
     }
+    // Trajes: pecho y mejillas claras (zorro), barriga de miel (oso), antifaz blanco alrededor del ojo y brillo
+    // iridiscente (pavo real), puntas negras en las orejas (zorro).
+    if (uSkin > 0.5) {
+      float front = smoothstep(0.1, 0.5, f.z);
+      if (uSkin < 1.5) {
+        float chest = smoothstep(-0.25, -0.5, f.y) * front;
+        float cheek = smoothstep(0.02, -0.12, vv) * smoothstep(0.85, 0.5, abs(u)) * front;
+        albedo = mix(albedo, skinLight, max(chest, cheek));
+        float earTip = smoothstep(1.05, 1.2, q.y) * smoothstep(0.2, 0.35, abs(q.x));
+        albedo = mix(albedo, vec3(0.12, 0.08, 0.07), earTip);
+      } else if (uSkin < 2.5) {
+        float fr2 = pow(1.0 - max(dot(n, v), 0.0), 1.5);
+        albedo = mix(albedo, vec3(0.1, 0.62, 0.6), fr2 * 0.6);
+        albedo = mix(albedo, vec3(0.26, 0.18, 0.55), smoothstep(0.3, -0.8, f.y) * 0.35);
+        for (int k = 0; k < 2; k++) {
+          float sd = k == 0 ? -1.0 : 1.0;
+          vec2 dd = (vec2(u, vv) - vec2(sd * 0.36, 0.0)) / vec2(0.16, 0.1);
+          float l = length(dd);
+          albedo = mix(albedo, vec3(0.96, 0.95, 0.92), (1.0 - smoothstep(0.85, 1.0, l)) * smoothstep(0.5, 0.66, l) * front);
+        }
+      } else {
+        float belly = smoothstep(-0.3, -0.6, f.y) * front;
+        albedo = mix(albedo, skinLight * 0.95, belly * 0.8);
+      }
+    }
     // Enfado: la cara se pone roja (más arriba, como cuando sube la sangre).
     if (uMood.x > 0.01) albedo = mix(albedo, vec3(0.93, 0.36, 0.33), uMood.x * (0.35 + 0.35 * smoothstep(-0.4, 0.6, pos.y)));
     // Iridiscencia suave en los bordes (lila a un lado, menta al otro).
@@ -482,8 +621,9 @@ void main() {
   vec3 col = albedo * (vec3(1.0, 0.96, 0.92) * 1.08 * d1 + vec3(0.55, 0.63, 0.82) * 0.33 * d2 + sky * 0.6 * ao);
   float fres = pow(1.0 - max(dot(n, v), 0.0), 3.0);
   // Luz que atraviesa el vinilo (subsurface): más en el rojo y en los bordes.
-  vec3 sssTint = mat > 1.5 ? vec3(1.0, 0.25, 0.3) : vec3(1.0, 0.82, 0.86);
-  col += albedo * sssTint * (fres * 0.45 + (1.0 - d1) * 0.1) * (mat > 1.5 ? 1.2 : 0.7);
+  bool redPart = mat > 1.5 && mat < 2.5 && uSkin < 0.5;
+  vec3 sssTint = redPart ? vec3(1.0, 0.25, 0.3) : vec3(1.0, 0.82, 0.86);
+  col += albedo * sssTint * (fres * 0.45 + (1.0 - d1) * 0.1) * (redPart ? 1.2 : 0.7);
   // Brillos: uno ancho (satinado) y otro fino (barniz).
   vec3 h1 = normalize(L1 + v);
   float nh = max(dot(n, h1), 0.0);
@@ -541,7 +681,7 @@ export function createMascotGL(canvas: HTMLCanvasElement): MascotGL | null {
     res: U('uRes'), center: U('uCenter'), R: U('uR'), time: U('uTime'), squash: U('uSquash'), look: U('uLook'),
     eyeStyle: U('uEyeStyle'), eyeVS: U('uEyeVS'), eyeBig: U('uEyeBig'), eyeH: U('uEyeH'), blink: U('uBlink'), sad: U('uSad'),
     happy: U('uHappy'), roll: U('uRoll'), beak: U('uBeakOpen'), crest: U('uCrest'), aura: U('uAura'), shadow: U('uShadow'), brow: U('uBrow'),
-    egg: U('uEgg'), mood: U('uMood'),
+    egg: U('uEgg'), mood: U('uMood'), skin: U('uSkin'),
   };
   return {
     render(p) {
@@ -569,6 +709,7 @@ export function createMascotGL(canvas: HTMLCanvasElement): MascotGL | null {
       g.uniform2f(u.brow, p.browKind, p.brow);
       g.uniform3f(u.egg, p.egg?.[0] ?? 0, p.egg?.[1] ?? 0, p.egg?.[2] ?? 0);
       g.uniform3f(u.mood, p.mood?.[0] ?? 0, p.mood?.[1] ?? 0, p.mood?.[2] ?? 0);
+      g.uniform1f(u.skin, p.skin ?? 0);
       g.clearColor(0, 0, 0, 0);
       g.clear(g.COLOR_BUFFER_BIT);
       g.drawArrays(g.TRIANGLES, 0, 3);

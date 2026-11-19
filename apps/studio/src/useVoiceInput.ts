@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type BleedProfile, MicBleedCanceller, SongBleedGate, VOICE_TEST, type VoiceProfile, type VoiceTestFrame, analyzeVoiceTest, estimatePitch, voiceSettings } from '@imelody/core';
 import { type InputChannel, LiveInput, LiveInputError, isVirtualInput, listAudioInputs, pickWorkingAudioInput } from '@imelody/audio';
 import { useDeviceChanges } from './useDeviceChanges';
+import { VoiceRecorder, recordVoiceOn } from './voiceRecorder';
 
 const DEVICE_KEY = 'imelody.sing.device';
 const CHANNEL_KEY = 'imelody.sing.channel';
@@ -107,7 +108,16 @@ export function useVoiceInput(
       .catch(() => setDevices([]));
   }, [deviceGen]);
 
+  /** Grabación opcional de la sesión (micro + canción) para ajustar el detector con la voz real (voiceRecorder.ts). */
+  const recorderRef = useRef<VoiceRecorder | null>(null);
+  const recLabel = useRef('Canción');
+  const setRecordLabel = useCallback((label: string) => {
+    recLabel.current = label.replace(/[\\/:*?"<>|]/g, ' ').slice(0, 60) || 'Canción';
+  }, []);
   const stop = useCallback(() => {
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    if (rec) void rec.save(recLabel.current);
     inputRef.current?.stop();
     inputRef.current = null;
     openRef.current = null;
@@ -150,6 +160,7 @@ export function useVoiceInput(
         refLive.current = { ctx: rctx, analyser };
       }
       const refBuf = new Float32Array(2048);
+      recorderRef.current = recordVoiceOn() ? new VoiceRecorder() : null;
       // ¿Tu voz o la canción colada? Comparando el espectro del micro con el de lo que suena (sin aprender nada).
       const bleed = new SongBleedGate(16);
       /* Y además se RESTA la canción del micro antes de buscar tu nota (aviso + filtro, elegido por el usuario el
@@ -161,7 +172,12 @@ export function useVoiceInput(
       const useCanceller = (sr: number) => {
         const r = refLive.current;
         const c = couplingDb();
-        return !!r && c !== null && c > -35 && r.ctx.sampleRate === sr;
+        /* 18-nov, con 4 canciones grabadas de su voz (Muestras\Karaoke voz…, verdad = CREPE): con auriculares la resta se
+           encendía el 59-91 % del tiempo porque el RUIDO de su micro (−47…−54 dB) frente a una canción floja parecía
+           «canción colada» (−28…−35 dB). Ahora lo que está a menos de 6 dB del fondo cuenta como «no se cuela nada» (−90)
+           y la resta pide más de −27 dB: con sus grabaciones, aciertos 77,7 → 86,7 % y notas equivocadas 6,6 → 0,8 %;
+           con la canción mezclada en su micro a −26/−22/−20 dB la resta sigue ayudando (+4/+13/+18 pts) y a −30 da igual. */
+        return !!r && c !== null && c > -27 && r.ctx.sampleRate === sr;
       };
       // Una voz puntúa alto lectura tras lectura; lo colado, a lo sumo en alguna suelta: cuenta la mediana de las 3 últimas.
       const scores: number[] = [];
@@ -220,7 +236,14 @@ export function useVoiceInput(
         },
         onFrame: (frame) => {
           const level = frame.peakDb;
-          floorDb = level < floorDb ? floorDb + (level - floorDb) * 0.3 : floorDb + (level - floorDb) * 0.005;
+          /* 18-nov («que sea más sensible a la voz»): el fondo subía hacia TU VOZ mientras cantabas (0,5 % por lectura, ~4 s)
+             y con él el umbral (fondo + 8 dB): en la sesión real de 202 s del 14-nov llegó a −16 dB y dejó fuera 408
+             instantes de voz a más de −35 dB. Ahora solo sube deprisa con sonido cerca del fondo (ruido de la sala); lo
+             que está claramente por encima (tu voz) apenas lo mueve (~1 min). Repetido con esa sesión: 408 → 54. */
+          floorDb =
+            level < floorDb
+              ? floorDb + (level - floorDb) * 0.3
+              : floorDb + (level - floorDb) * (level < floorDb + 6 ? 0.005 : 0.0003);
           // Nivel de la canción ahora (el máximo de las últimas lecturas: lo colado llega un poco tarde).
           let refDb: number | undefined;
           const ref = refLive.current;
@@ -234,6 +257,7 @@ export function useVoiceInput(
             if (recentRef.length > 4) recentRef.shift();
             refDb = Math.max(...recentRef);
           }
+          recorderRef.current?.push(frame.samples, ref && ref.ctx.sampleRate === frame.sampleRate ? refBuf : null, frame.sampleRate, frame.contextTime);
           /* Se canta si se oye por encima del fondo (8 dB) y de −48 dBFS. Antes 12 dB: con el micro del portátil
              (fondo a −27 dB) se perdía el 20 % de las notas; la claridad de YIN ya descarta el ruido. */
           // Con la prueba de voz hecha: tu umbral (entre tu ruido y tu voz), sin bajar del ruido que haya ahora.
@@ -241,10 +265,12 @@ export function useVoiceInput(
              midió con otro micro/volumen y en la sesión real del 14-nov (auriculares, voz a −32…−24 dB) dejaba fuera
              las notas suaves por debajo de −29 dB. El ruido sin altura ya lo descarta la claridad del detector. */
           const gate = gateRef.current;
-          const usual = Math.max(-48, floorDb + 8);
+          /* 18-nov: fondo + 7 dB (antes 8): en la sesión real de Babydoll, sobre una nota y a −40…−35 dB solo se leía la
+             altura el 28 % de las veces. La claridad del detector sigue descartando el ruido sin altura. */
+          const usual = Math.max(-50, floorDb + 7);
           if (level < (gate !== null ? Math.max(floorDb + 4, Math.min(gate, usual)) : usual)) {
             if (refDb !== undefined && refDb > -40 && quietNow()) {
-              coupling.push(level - refDb);
+              coupling.push(level < floorDb + 6 ? -90 : level - refDb);
               if (coupling.length > 500) coupling.shift();
             }
             // Callado es cuando mejor se aprende cómo llega la canción al micro (sin tu voz encima).
@@ -264,12 +290,14 @@ export function useVoiceInput(
           // Una voz afinada es muy periódica; el ruido, la respiración o las consonantes, no. Con el sonido muy por encima
           // del ruido de la sala (12 dB) se acepta algo menos periódica (0,65): una voz suave o con aire (sesión real
           // del 14-nov: a −32…−24 dB, muchas lecturas sin altura). En el banco de 4 voces no añade errores.
-          const minClarity = level > floorDb + 12 ? 0.65 : 0.75;
+          // 18-nov: 0,6 / 0,72 (antes 0,65 / 0,75): a −35…−30 dB cantando una nota solo se leía el 54 %. El seguidor de voz
+          // (saltos confirmados con varias lecturas) y la mediana quitan las lecturas sueltas que cuelen de más.
+          const minClarity = level > floorDb + 12 ? 0.6 : 0.72;
           const midi = p && p.clarity >= minClarity && p.frequency > 75 && p.frequency < 1050 ? 69 + 12 * Math.log2(p.frequency / 440) : null;
           // Solo se aprende de lo que no tiene altura de voz (la música colada, ruido): así tu canto no lo falsea.
           if (midi !== null) lastPitchAt = performance.now();
           if (midi === null && refDb !== undefined && refDb > -40 && quietNow()) {
-            coupling.push(level - refDb);
+            coupling.push(level < floorDb + 6 ? -90 : level - refDb);
             if (coupling.length > 500) coupling.shift();
           }
           const cpl = couplingDb();
@@ -492,5 +520,5 @@ export function useVoiceInput(
   useEffect(() => () => inputRef.current?.stop(), []);
   /** Antes de cantar: la interfaz elegida no aparece entre lo conectado. */
   const missingNow = !!deviceLabel && devices.length > 0 && !devices.some((d) => d.label === deviceLabel);
-  return { listening, error, start, stop, devices, deviceLabel, setDevice, channel, setChannel, echo, setEcho, fallback: listening ? fallback : missingNow, isListening, using: listening ? using : null, leaky: listening && leaky, profile, calibrate, forgetProfile, coachListen, saveProfile };
+  return { listening, error, start, stop, devices, deviceLabel, setDevice, channel, setChannel, echo, setEcho, fallback: listening ? fallback : missingNow, isListening, using: listening ? using : null, leaky: listening && leaky, profile, calibrate, forgetProfile, coachListen, saveProfile, setRecordLabel };
 }

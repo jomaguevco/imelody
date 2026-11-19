@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SongCanceller, estimatePitch } from '@imelody/core';
 import type { VoiceReading } from './useVoiceInput';
+import { captureSystemAudio } from './pcAudio';
 
 export function useFriendVoice(onReading: (r: VoiceReading) => void, getReference: () => MediaStream | null) {
   const handler = useRef(onReading);
@@ -38,7 +39,7 @@ export function useFriendVoice(onReading: (r: VoiceReading) => void, getReferenc
     stop();
     setError(null);
     try {
-      const display = source ?? (await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }));
+      const display = source ?? (await captureSystemAudio());
       // Solo interesa el sonido: la imagen de la pantalla se descarta al momento.
       if (!source) for (const t of display.getVideoTracks()) t.stop();
       const audioTracks = display.getAudioTracks();

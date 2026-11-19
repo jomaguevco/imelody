@@ -1,6 +1,7 @@
 import { SectionCard } from './SectionCard';
 import type { SongInstrument } from '../desktop';
 import { useEffect, useMemo, useState } from 'react';
+import { useMyInstrument } from '../myInstrument';
 import { LeadSheetView } from './LeadSheetView';
 import { FollowTab } from './FollowTab';
 import {
@@ -165,6 +166,7 @@ export function VideoInstruments({
   const hasViolin = !!songInstruments?.some((i) => i.id === 'violin');
   /** Pestaña elegida: un instrumento de la grabación (InstTab) o un arreglo («arr:guitar»…). */
   const [tabChoice, setTab] = useState<string>('');
+  const [myInst] = useMyInstrument();
   const [layer, setLayer] = useState<'main' | 'lead'>('main');
   /** Cuánto se simplifica la tablatura de guitarra (se recuerda). */
   const [tabLevel, setTabLevelState] = useState<TabLevel>(() => {
@@ -533,7 +535,17 @@ export function VideoInstruments({
     else if (ARR_FOR[t]) tabList.push({ id: `arr:${ARR_FOR[t]}`, label: `${TAB_LABEL[t].replace(' / teclado', '')} (arreglo)`, arrange: ARR_FOR[t] });
   }
   for (const a of ['ukelele', 'charango', 'flute'] as ArrangeTarget[]) if (!(a === 'ukelele' && (present.ukulele || tabList.some((x) => x.ask === 'ukulele')))) tabList.push({ id: `arr:${a}`, label: ARRANGE_LABEL[a], arrange: a });
-  const tab = tabList.some((t) => t.id === tabChoice) ? tabChoice : tabList[0]!.id;
+  // Sin elegir: la pestaña de tu instrumento (lo que suena o, si no suena, su arreglo).
+  const preferred = (() => {
+    const want = ({ piano: 'piano', guitar: 'guitar', bass: 'bass', ukulele: 'ukulele', violin: 'violin', voice: 'voice' } as Record<string, string>)[myInst] ?? 'guitar';
+    const arr = ({ piano: 'arr:piano', guitar: 'arr:guitar', bass: 'arr:bass', ukulele: 'arr:ukelele', violin: 'arr:violin' } as Record<string, string>)[myInst];
+    return tabList.find((t) => t.id === want || t.id === `ask:${want}`)?.id ?? (arr && tabList.some((t) => t.id === arr) ? arr : tabList[0]!.id);
+  })();
+  const tab = tabList.some((t) => t.id === tabChoice) ? tabChoice : preferred;
+  /** Las pestañas de tu instrumento (lo que suena, su arreglo o pedirlo). */
+  const MINE: Record<string, string[]> = { piano: ['piano', 'arr:piano', 'ask:piano'], guitar: ['guitar', 'arr:guitar', 'ask:guitar'], bass: ['bass', 'arr:bass', 'ask:bass'], ukulele: ['ukulele', 'arr:ukelele', 'ask:ukulele'], violin: ['violin', 'arr:violin', 'ask:violin', 'arr:flute'], voice: ['voice', 'ask:voice'] };
+  const mineTab = (id: string) => (MINE[myInst] ?? []).includes(id);
+  const [showOthers, setShowOthers] = useState(false);
   const arrangeTarget = tabList.find((t) => t.id === tab)?.arrange ?? null;
   const askTab = tabList.find((t) => t.id === tab)?.ask ?? null;
   /** Lo que suena en la canción, para sacar los arreglos (las pistas vacías no cuentan). */
@@ -581,12 +593,17 @@ export function VideoInstruments({
         </div>
       )}
       <div className="explore-categories" role="tablist">
-        {tabList.map((t) => (
+        {tabList.filter((t) => showOthers || t.id === tab || mineTab(t.id)).map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} className={`explore-category ${tab === t.id ? 'active' : ''} ${t.arrange ? 'is-arrangement' : ''}`} onClick={() => setTab(t.id)}
             title={t.arrange ? 'No suena en la grabación: partitura y tablatura sacadas de los instrumentos que sí suenan' : undefined}>
             {t.label}
           </button>
         ))}
+        {tabList.some((t) => !mineTab(t.id)) && (
+          <button className="explore-category ghost" onClick={() => setShowOthers((v) => !v)} title="Por defecto solo se ve tu instrumento («Yo toco»)">
+            {showOthers ? 'Solo mi instrumento' : 'Ver otros instrumentos'}
+          </button>
+        )}
       </div>
 
       {askTab && (

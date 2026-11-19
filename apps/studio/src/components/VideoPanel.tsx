@@ -1,4 +1,6 @@
 import { mascot } from '../mascot/store';
+import { instrumentInfo, useMyInstrument } from '../myInstrument';
+import { useVideoPlays, videoInstruments } from '../scoreTags';
 import { SectionCardFlat } from './SectionCard';
 import type { SongInstrument } from '../desktop';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -503,13 +505,36 @@ function NotAsked({ what, onAsk }: { what: string; onAsk?: () => void }) {
   );
 }
 
-export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOpenExplore, onOpenScore, onShow }: { active?: boolean; onOpenProgressions: () => void; onOpenTabs?: () => void; onOpenExplore?: (songId?: string) => void; onOpenScore?: (id: string) => void; onShow?: () => void }) {
+export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOpenExplore, onOpenScore, onShow, openRequest, onReturnWorks }: { openRequest?: { id: string; n: number; tab?: string } | null; onReturnWorks?: () => void; active?: boolean; onOpenProgressions: () => void; onOpenTabs?: () => void; onOpenExplore?: (songId?: string) => void; onOpenScore?: (id: string) => void; onShow?: () => void }) {
   const bridge = desktop()?.media;
   const [items, setItems] = useState<MediaMeta[]>([]);
   const [url, setUrl] = useState('');
+  /** Pegar del portapapeles el enlace copiado (18-nov): lo pone en el campo y se abre «¿Qué quieres analizar?». */
+  const pasteLink = async () => {
+    let text: string | null = null;
+    try {
+      // En la app de escritorio se lee desde el proceso principal (sin pedir permiso); si no, con el del navegador.
+      const b = (window as unknown as { imelodyDesktop?: { buddy?: { clipboardUrl?: () => Promise<string | null> } } }).imelodyDesktop?.buddy;
+      text = b?.clipboardUrl ? await b.clipboardUrl() : null;
+      if (!text) text = (await navigator.clipboard.readText().catch(() => '')).trim() || null;
+    } catch {
+      text = null;
+    }
+    const link = text?.match(/https?:\/\/\S+/)?.[0];
+    if (!link) {
+      setError('No hay ningún enlace copiado. Copia el enlace del vídeo (Ctrl+C) y vuelve a pulsar «Pegar enlace».');
+      return;
+    }
+    setError(null);
+    setUrl(link);
+    setFiles([]);
+  };
   /** Buscar en la lista y qué mostrar (con 100+ vídeos, sin esto no se encontraba nada). */
   const [query, setQuery] = useState('');
-  const [listFilter, setListFilter] = useState<'all' | 'busy' | 'failed'>('all');
+  // 18-nov: por defecto, solo los vídeos donde suena tu instrumento («Yo toco»).
+  const [listFilter, setListFilter] = useState<'mine' | 'all' | 'busy' | 'failed'>('mine');
+  const [myInst] = useMyInstrument();
+  const playsOf = useVideoPlays(items.filter((m) => m.status === 'ready').map((m) => m.id));
   /** Vídeo pendiente de confirmar que se quita (antes la × lo borraba al momento, con horas de análisis). */
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   /* La cabecera del vídeo y la reproducción se quedan pegadas arriba al bajar: la reproducción va justo debajo de la
@@ -589,7 +614,13 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
     } catch {
       /* solo esta sesión */
     }
-  };
+  };  // Al cambiar «Yo toco»: la voz va al karaoke; los demás, a su instrumento (el karaoke no está en su menú).
+  useEffect(() => {
+    if (myInst === 'voice' && (vtab === 'chords' || vtab === 'scores')) setVtab('sing');
+    else if (myInst !== 'voice' && vtab === 'sing') setVtab('scores');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myInst]);
+
   /** Acordes sencillos (tríadas) y formas con cejilla: los mismos junto al vídeo, en la línea de tiempo y al tocar la progresión. */
   const [simpleChords, setSimpleChords] = useState(true);
   /** Debajo del vídeo: nada, la letra con acordes o la práctica de canto. */
@@ -617,6 +648,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   useEffect(() => onMasterVolume(setVolumeState), []);
   const playheadRef = useRef<HTMLElement>(null);
   const getPosition = useCallback(() => playerRef.current?.position() ?? 0, []);
+  const getVideoEl = useCallback(() => videoRef.current, []);
   const [useCapo, setUseCapo] = useState(false);
   const [stemNotes, setStemNotes] = useState<StemNotes>({});
   // Bajo y guitarra en alta calidad (MuScriptor): estado del vídeo abierto.
@@ -826,6 +858,15 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
     setOpenId(id);
     requestAnimationFrame(() => mainEl()?.scrollTo({ top: 0 }));
   };
+  /** Vino de «Obras»: el botón de volver lleva allí. */
+  const [fromWorks, setFromWorks] = useState(false);
+  useEffect(() => {
+    if (!openRequest?.id) return;
+    if (openId !== openRequest.id) openItem(openRequest.id);
+    if (openRequest.tab && VIDEO_TABS.some((t) => t.id === openRequest.tab)) setVtab(openRequest.tab as VideoTab);
+    setFromWorks(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequest]);
   const backToList = () => {
     // Fuera del vídeo no hace falta tener sus pistas en memoria (pueden ser cientos de MB).
     playerRef.current?.close();
@@ -1381,6 +1422,10 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
       <div className="row">
         <input type="text" placeholder="Pega un enlace: https://www.youtube.com/watch?v=…" value={url} onChange={(e) => { setUrl(e.target.value); if (e.target.value.trim()) setFiles([]); }} style={{ flex: '1 1 320px' }}
           onKeyDown={(e) => { if (e.key === 'Enter' && canAnalyze) void analyzeNew(); }} />
+        <button className="btn ghost paste-btn" onClick={() => void pasteLink()} title="Pegar el enlace que copiaste">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1" /><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" /></svg>
+          Pegar enlace
+        </button>
         {canPickFiles
           ? <button className="btn ghost" onClick={() => void pickFiles()}>＋ Archivo de mi PC…</button>
           : <button className="btn ghost" onClick={() => void bridge.addFile()}>＋ Archivo de mi PC…</button>}
@@ -1424,15 +1469,17 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
 
       {(() => {
         const busyOf = (m: MediaMeta) => m.status === 'pending' || m.status === 'working' || !!m.extending || (m.status === 'ready' && percentOf(m) < 100);
-        const counts = { all: items.length, busy: items.filter(busyOf).length, failed: items.filter((m) => m.status === 'failed').length };
+        const isMine = (m: MediaMeta) => m.status === 'ready' && videoInstruments(m.title, playsOf(m.id)).includes(myInst);
+        const counts = { mine: items.filter(isMine).length, all: items.length, busy: items.filter(busyOf).length, failed: items.filter((m) => m.status === 'failed').length };
         const q = query.trim().toLowerCase();
-        const shown = items.filter((m) => (listFilter === 'busy' ? busyOf(m) : listFilter === 'failed' ? m.status === 'failed' : true) && (!q || m.title.toLowerCase().includes(q)));
+        const shown = items.filter((m) => (listFilter === 'mine' ? isMine(m) : listFilter === 'busy' ? busyOf(m) : listFilter === 'failed' ? m.status === 'failed' : true) && (!q || m.title.toLowerCase().includes(q)));
         return (
           <>
             {items.length > 0 && (
               <div className="video-lib-bar">
                 <input type="text" className="video-lib-search" placeholder={`Buscar entre ${items.length} vídeos…`} value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Buscar vídeo" />
                 <div className="seg seg-small" role="tablist" aria-label="Qué vídeos ver">
+                  <button className={listFilter === 'mine' ? 'active' : ''} onClick={() => setListFilter('mine')} title="Los vídeos donde suena tu instrumento">{myInst === 'voice' ? 'Para cantar' : `Con ${instrumentInfo(myInst).label.toLowerCase()}`} · {counts.mine}</button>
                   <button className={listFilter === 'all' ? 'active' : ''} onClick={() => setListFilter('all')}>Todos · {counts.all}</button>
                   {(counts.busy > 0 || listFilter === 'busy') && <button className={listFilter === 'busy' ? 'active' : ''} onClick={() => setListFilter('busy')}>Preparándose · {counts.busy}</button>}
                   {(counts.failed > 0 || listFilter === 'failed') && <button className={listFilter === 'failed' ? 'active' : ''} onClick={() => setListFilter('failed')}>Con fallo · {counts.failed}</button>}
@@ -1501,7 +1548,11 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
         <div className="explore-nav video-head" ref={headRef}>
           {/* Fila 1: de dónde vienes y qué canción es (el título se corta si es largo, nunca empuja lo demás). */}
           <div className="video-head-row">
-            <button className="btn ghost small" onClick={backToList} title="Volver a la lista (Esc)">← Mis vídeos</button>
+            {fromWorks && onReturnWorks ? (
+              <button className="btn ghost small" onClick={() => { backToList(); setFromWorks(false); onReturnWorks(); }} title="Volver a tus obras">← Obras</button>
+            ) : (
+              <button className="btn ghost small" onClick={backToList} title="Volver a la lista (Esc)">← Mis vídeos</button>
+            )}
             <span className="explore-nav-title" title={open?.title ?? ''}>{open?.title ?? ''}</span>
             {open?.status === 'ready' && analysis?.key && (
               <span className="video-badge" title={semis ? `Original: ${keyToString(analysis.key)}` : 'Tonalidad'}>
@@ -1516,9 +1567,9 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
           {open?.status === 'ready' && (
             <div className="video-head-row">
               <div className="video-tabs" role="tablist" aria-label="Apartados del vídeo">
-                {VIDEO_TABS.map((t) => (
+                {(myInst === 'voice' ? (['sing', 'lyrics', 'scores', 'stems'] as VideoTab[]) : (['scores', 'chords', 'lyrics', 'stems'] as VideoTab[])).map((id) => VIDEO_TABS.find((x) => x.id === id)!).map((t) => (
                   <button key={t.id} role="tab" aria-selected={vtab === t.id} className={`video-tab ${vtab === t.id ? 'active' : ''}`} onClick={() => setVtab(t.id)} title={t.hint}>
-                    {t.label}
+                    {t.id === 'scores' ? (myInst === 'voice' ? 'Melodía' : instrumentInfo(myInst).label) : t.label}
                   </button>
                 ))}
               </div>
@@ -1614,7 +1665,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
                     notes={stemNotes.vocals.notes as [number, number, number, number][]}
                     lyrics={lyrics.lyrics ? lyricsDataLines(lyrics.lyrics) : []}
                     getPosition={getPosition}
-                    getVideo={() => videoRef.current}
+                    getVideo={getVideoEl}
                     playing={playing}
                     onPlay={() => {
                       // Del reproductor, no del estado de React: tras pausar y buscar en el mismo clic,

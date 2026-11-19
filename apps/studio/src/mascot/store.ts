@@ -162,6 +162,18 @@ class MascotStore {
     }
   }
 
+  private pokes: number[] = [];
+  /**
+   * Le tocas (clic): reacciona según cuántas veces seguidas (como hacía el pollito, y el orbe lo había perdido: tocarle
+   * ya no sonaba). 1 sorpresa · 2 cariño · 3 risa · 4 o más se marea · si dormía, despertarle le enfada (de broma).
+   */
+  poke(asleep = false): void {
+    const now = performance.now();
+    this.pokes = [...this.pokes.filter((t) => now - t < 2500), now];
+    const n = this.pokes.length;
+    this.react(asleep && n === 1 ? 'angry' : n >= 4 ? 'dizzy' : n === 3 ? 'laugh' : n === 2 ? 'love' : 'surprise');
+  }
+
   cheer(text?: string, kind: ChirpKind = 'happy'): void {
     this.asleep = false;
     this.sound(kind);

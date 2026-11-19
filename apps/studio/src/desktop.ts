@@ -146,6 +146,8 @@ interface MediaBridge {
   instruments?(id: string, background?: boolean): Promise<{ instruments: SongInstrument[] } | null>;
   /** La tablatura que se ve en la imagen del vídeo (leída de los fotogramas), o { found: false }. */
   videoTab?(id: string): Promise<import('@imelody/core').VideoTabFile | null>;
+  /** Qué suena de verdad en el vídeo: notas transcritas por pista, segundos de violín y si su TAB es de ukelele. */
+  plays?(id: string): Promise<{ piano: number; guitar: number; bass: number; vocals: number; violinSeconds: number; ukulele: boolean }>;
   /** Análisis guardado (acordes, tempo, compases…) con la versión que lo hizo, o null. */
   analysis?(id: string): Promise<{ version: number; result: import('./mediaAnalysis.worker').MediaAnalysisResult } | null>;
   saveAnalysis?(id: string, data: { version: number; result: import('./mediaAnalysis.worker').MediaAnalysisResult }): Promise<boolean>;
