@@ -43,6 +43,9 @@ export class SoftBody {
   /** Suelo (radios; la barra de tareas en el escritorio) y si está en el aire (sin suelo cerca: flota centrado). */
   floor = -1.06;
   airborne = false;
+  /** Pegado a una pared o al techo (18-nov: «es una plasta gelatinosa pegajosa que se adhiere a superficies»): la
+   *  superficie es la recta dot(q, n) = d (n apunta de la superficie hacia el cuerpo); la gota se adhiere a ella. */
+  wall: { nx: number; ny: number; d: number } | null = null;
 
   constructor() {
     for (let i = 0; i < this.n; i++) {
@@ -149,19 +152,22 @@ export class SoftBody {
         const rx = mx + Math.cos(ang), ry = my + Math.sin(ang);
         // Tensión superficial (18-nov, «guíate de los líquidos reales»): una gota pequeña de agua o mercurio tiende a ser
         // redonda con fuerza; solo se deforma un instante con los golpes y vuelve oscilando.
-        let ax2 = fx[i]! + (rx - q.x) * 22 * look.stiff - ax;
-        let ay2 = fy[i]! + (ry - q.y) * 22 * look.stiff - ay - 0.85 * look.gravity;
+        // (18-nov: «más estirable, más flexible, más gelatinoso»: menos memoria de forma, se recupera oscilando)
+        let ax2 = fx[i]! + (rx - q.x) * 12 * look.stiff - ax;
+        let ay2 = fy[i]! + (ry - q.y) * 12 * look.stiff - ay - 0.85 * look.gravity;
         // El cuerpo entero vuelve a su sitio: de lado con un muelle blando (se aleja con la inercia y vuelve
         // meciéndose); hacia arriba solo si sale volando (el suelo y la gravedad hacen el resto).
         ax2 += -mx * 6;
         if (my > 0.25) ay2 += -(my - 0.25) * 10;
         // en el aire (sin suelo cerca) vuelve a su sitio también hacia arriba: flota y se mece
         if (this.airborne && my < -0.05) ay2 += -(my + 0.05) * 10;
+        // adherido a una pared o al techo: lo atrae hacia la superficie (más que la gravedad: no se cae)
+        if (this.wall) { ax2 -= this.wall.nx * 2.4; ay2 -= this.wall.ny * 2.4; if (this.wall.ny < 0) ay2 += 0.85 * look.gravity * 0.7; }
         // Temblor (enfado).
         // Temblor coherente (todo el cuerpo vibra junto): el ruido aleatorio por punto lo hacía moverse sin sentido.
         if (look.tremble > 0) { ax2 += Math.sin(this.hopT * 72) * 26 * look.tremble; ay2 += Math.sin(this.hopT * 57 + 1.3) * 10 * look.tremble; }
         // Amortiguación baja: agua. Viscosidad relativa al centro (que no vibre punto a punto).
-        const c = 3.4 * look.damp;
+        const c = 2.3 * look.damp;
         q.vx += (ax2 - c * q.vx) * h;
         q.vy += (ay2 - c * q.vy) * h;
       }
@@ -182,7 +188,7 @@ export class SoftBody {
           const dx = q.x - mx, dy = q.y - my;
           const r = Math.hypot(dx, dy) || 1e-6;
           // (0,6 no dejaba aplastarse la gota en charco: la base se salía por abajo y quedaba con forma de seta)
-          const lo = 0.28, hi = this.grab ? 2.6 : 1.7;
+          const lo = 0.28, hi = this.grab ? 2.6 : 2.0;
           if (r < lo || r > hi) {
             const k = (r < lo ? lo : hi) / r;
             q.x = mx + dx * k;
@@ -196,6 +202,17 @@ export class SoftBody {
         const floor = this.airborne ? -1e9 : this.floor;
         // contacto con la superficie: el agua «moja» y se pega (rozamiento alto): no resbala hasta quedar en lámina
         if (q.y < floor) { q.y = floor; if (q.vy < 0) q.vy *= -0.1; q.vx *= 0.82; }
+        if (this.wall) {
+          const w = this.wall;
+          const s0 = q.x * w.nx + q.y * w.ny;
+          if (s0 < w.d) {
+            q.x += w.nx * (w.d - s0);
+            q.y += w.ny * (w.d - s0);
+            const vn = q.vx * w.nx + q.vy * w.ny;
+            if (vn < 0) { q.vx -= vn * w.nx * 1.1; q.vy -= vn * w.ny * 1.1; }
+            q.vx *= 0.8; q.vy *= 0.8; // pegajoso: no resbala
+          }
+        }
       }
       // Agarre: el punto sujeto va donde está tu mano; los demás lo siguen (estirar un slime).
       if (this.grab) {
@@ -204,6 +221,14 @@ export class SoftBody {
         g.y += (this.grab.y - g.y) * 0.5;
         g.vx *= 0.5; g.vy *= 0.5;
       }
+    }
+    // El cuerpo no se aleja de su sitio (al agitarlo fuerte se salía de su lienzo y quedaba cortado en recto).
+    {
+      let cx0 = 0, cy0 = 0;
+      for (const q of p) { cx0 += q.x; cy0 += q.y; }
+      cx0 /= N; cy0 /= N;
+      const ox = Math.max(-0.45, Math.min(0.45, cx0)) - cx0, oy = Math.max(-0.7, Math.min(0.45, cy0)) - cy0;
+      if (ox || oy) for (const q of p) { q.x += ox; q.y += oy; }
     }
     // Centro de masas y perfil radial.
     let mx = 0, my = 0;

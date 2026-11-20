@@ -20,7 +20,7 @@ import { assistantBridge } from './useAssistant';
 const KEY = 'imelody.dyli.wake';
 
 /** Su nombre tal como lo escribe Whisper (español e inglés). */
-const NAME = /\b(?:hey\s+|oye\s+|ey\s+)?(dyli|dily|dili|dilly|dilli|daily|deli|dely|dylie|dyly|dilí|dylí|delhi|deily|dailie|diley|dali|dally|dyl)\b[\s,.!¡?¿:;-]*/i;
+const NAME = /\b(?:hey\s+|oye\s+|ey\s+)?(lyra|lira|lyrah|lirah|laira|layra|leira|lyla|lila|laila|lera|lara|lira's|líra|lirá)\b[\s,.!¡?¿:;-]*/i;
 
 export function wakeEnabledStored(): boolean {
   try {
@@ -45,7 +45,7 @@ function edits(a: string, b: string): number {
     for (let j = 1; j <= b.length; j++) d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
   return d[a.length]![b.length]!;
 }
-const FORMS = ['dyli', 'dili', 'daily', 'deli', 'dilly', 'dylie'];
+const FORMS = ['lyra', 'lira', 'laira', 'lyla', 'leira', 'lila'];
 
 /** Saludos con los que se llama a Dyli: «Hola, Dyli», «Hey Dyli», «Oye Dyli» (solo su nombre ya no basta). */
 const GREET = ['hola', 'ola', 'hey', 'hei', 'oye', 'ey', 'hello', 'oiga', 'buenas', 'eh', 'ei', 'hi', 'mira', 'escucha', 'escuchame'];

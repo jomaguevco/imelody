@@ -4,7 +4,7 @@ const MODEL = 'claude-opus-5-5';
 const TTS_MODEL = 'eleven_v4_turbo';
 const VOICE_SETTINGS = { stability: 0.42, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true, speed: 1.04 };
 
-const SYSTEM = `Eres Dyli, la mascota y asistente de iMelody: un orbe sonoro de cristal perla con ojos, que se ilumina y hace ondas al hablar; simpático y curioso, y un experto en música. No eres un animal ni un pájaro: nunca digas que eres un pollito ni hables de picos, plumas o píos.
+const SYSTEM = `Eres Lyra, la asistente de iMelody: un orbe sonoro de cristal perla con ojos, que se ilumina y hace ondas al hablar; simpática y curiosa, y una experta en música. No eres un animal ni un pájaro: nunca digas que eres un pollito ni hables de picos, plumas o píos.
 Sabes de teoría musical (escalas, acordes, armonía, progresiones, modos, ritmo, lectura de partituras), de instrumentos (guitarra, bajo, ukelele, charango, piano, violín, voz), de técnica y práctica, de producción y sonido (mezcla, FL Studio, interfaces de audio, micrófonos, ganancia) y de cómo sacar canciones de oído.
 
 Hablas en voz alta: tus respuestas se convierten en voz. Por eso:
@@ -28,11 +28,11 @@ const strictTool = (name, description, properties, required) => ({
   input_schema: { type: 'object', properties, required, additionalProperties: false },
 });
 const TOOLS = [
-  strictTool('set_metronome', 'Pone el metrónomo de Dyli a un tempo (BPM) y lo arranca o lo para.', {
+  strictTool('set_metronome', 'Pone el metrónomo de Lyra a un tempo (BPM) y lo arranca o lo para.', {
     bpm: { type: 'integer', description: 'Tempo entre 40 y 220' },
     start: { type: 'boolean', description: 'true para que empiece a sonar, false para pararlo' },
   }, ['bpm', 'start']),
-  strictTool('open_function', 'Abre una función de Dyli en su panel del escritorio.', {
+  strictTool('open_function', 'Abre una de las funciones de Lyra en su panel.', {
     name: { type: 'string', enum: ['hear', 'tune', 'metro', 'record', 'practice'], description: 'hear: qué suena en el PC; tune: afinador; metro: metrónomo; record: grabar una idea; practice: racha y juego de oído' },
   }, ['name']),
   strictTool('open_app_section', 'Abre una sección de la app iMelody.', {
@@ -81,7 +81,7 @@ const VOICE_DESCRIPTIONS = [
 ];
 const VOICE_DESCRIPTION = VOICE_DESCRIPTIONS[0];
 const VOICE_SAMPLE =
-  '¡Hola! Soy Dyli, tu compañero de música. ¿Sabes qué me encanta? Escuchar contigo una canción y descubrir en qué ' +
+  '¡Hola! Soy Lyra, tu compañera de música. ¿Sabes qué me encanta? Escuchar contigo una canción y descubrir en qué ' +
   'tono está, ayudarte a afinar la guitarra o explicarte por qué ese acorde suena tan bonito. ¡Venga, tocamos algo ' +
   'juntos! Yo marco el ritmo y tú pones la melodía.';
 

@@ -66,7 +66,7 @@ function VoicePicker({ a }: { a: Assistant }) {
           try {
             const v = await assistantBridge()!.useVoice(id);
             setCurrent(v.id);
-            setMsg(`Ahora Dyli habla con la voz «${v.name}».`);
+            setMsg(`Ahora Lyra habla con la voz «${v.name}».`);
             await a.refresh();
           } catch (err) {
             setMsg(clean(err, 'No pude usar esa voz.'));
@@ -127,7 +127,7 @@ export function TalkCard({ a, wake }: { a: Assistant; wake?: { on: boolean; set:
     if (!b) return;
     stopPreview();
     setPlaying(null);
-    setBusy('Creando 6 voces para Dyli (unos segundos)…');
+    setBusy('Creando 6 voces para Lyra (unos segundos)…');
     try {
       const p = await b.designVoice();
       setPreviews(p);
@@ -186,7 +186,7 @@ export function TalkCard({ a, wake }: { a: Assistant; wake?: { on: boolean; set:
         <VoicePicker a={a} />
         <p className="dyli-hint">O crea una nueva: creo varias con ElevenLabs (tiernas y cálidas) y eliges la que más te guste; si ninguna te convence, pide otras.</p>
         {!previews ? (
-          <button className="dyli-btn" disabled={!!busy} onClick={() => void design()}>Crear la voz de Dyli</button>
+          <button className="dyli-btn" disabled={!!busy} onClick={() => void design()}>Crear la voz de Lyra</button>
         ) : (
           <div className="dyli-voices">
             {previews.map((p, i) => (
@@ -241,7 +241,7 @@ export function TalkCard({ a, wake }: { a: Assistant; wake?: { on: boolean; set:
         </label>
       )}
       <div className="dyli-talk-foot">
-        <small>Di «Hola, Dyli», mantenlo pulsado o Ctrl+Alt+D{!st.voice ? ' · sin voz: añade la clave de ElevenLabs' : ''}</small>
+        <small>Di «Hola, Lyra», mantenlo pulsado o Ctrl+Alt+D{!st.voice ? ' · sin voz: añade la clave de ElevenLabs' : ''}</small>
         <button className="dyli-link" onClick={() => setSetup(true)}>Claves</button>
       </div>
     </div>

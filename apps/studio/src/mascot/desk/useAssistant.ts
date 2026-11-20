@@ -220,9 +220,9 @@ export function useAssistant(context: () => string, runTool: ToolRunner) {
     setPhase('idle');
   }, []);
 
-  const ask = useCallback(async (question: string) => {
+  const ask = useCallback(async (question: string): Promise<string> => {
     const b = assistantBridge();
-    if (!b || !question.trim()) return;
+    if (!b || !question.trim()) return '';
     const my = ++turn.current;
     const alive = () => turn.current === my;
     setError(null);
@@ -299,11 +299,12 @@ export function useAssistant(context: () => string, runTool: ToolRunner) {
     try {
       for (let step = 0; step < 6 && alive(); step++) {
         const res = await b.chat(my, msgs);
-        if (!alive()) return;
+        if (!alive()) return full.trim();
         if (res.error || !res.content) {
           msgs.length = before; // pregunta sin responder: fuera del historial
           setError(res.error ?? 'No pude pensar la respuesta.');
           mascot.react('sad');
+          full = full || `(error: ${res.error ?? 'no pude pensar la respuesta'})`;
           break;
         }
         msgs.push({ role: 'assistant', content: res.content });
@@ -354,6 +355,7 @@ export function useAssistant(context: () => string, runTool: ToolRunner) {
         lastAt.current = performance.now();
       }
     }
+    return full.trim();
   }, []);
 
   /**
@@ -386,7 +388,7 @@ export function useAssistant(context: () => string, runTool: ToolRunner) {
       }
       setPhase('transcribing');
       // Whisper a veces escribe su nombre como suena («Dili», «Daily»…).
-      const text = (await b.transcribe(wav)).trim().replace(/\b(dili|dily|daily|dylie|dilly)\b/gi, 'Dyli');
+      const text = (await b.transcribe(wav)).trim().replace(/\b(lira|laira|lyla|leira|lyrah)\b/gi, 'Lyra');
       if (turn.current !== my) return null;
       // Lo que Whisper se inventa con el ruido («Gracias.», «Subtítulos por Amara.org»): nadie habló.
       if (!text || (isHallucination(text) && !isStopPhrase(text))) {

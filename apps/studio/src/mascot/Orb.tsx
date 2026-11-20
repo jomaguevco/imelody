@@ -16,9 +16,8 @@ import { SOFT_REST, SoftBody, type SoftLook } from './softBody';
 import { dropsState } from './drops';
 import { GlobeLiquid } from './liquid';
 import { hearMusic, musicEar, startMusicEar } from './musicEar';
-import { jamNote } from './sounds';
 import { winMotion } from './desk/useDrift';
-import { dyliActivity, orbFace } from './desk/activities';
+import { PROP_GEOM, dyliActivity, orbFace, strumState } from './desk/activities';
 import { type DyliSkin, SKIN_PALETTE, getDyliSkin, onDyliSkin } from './skin';
 import { type MascotReaction, type MascotState, mascot } from './store';
 
@@ -95,7 +94,9 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
   const fluidRef = useRef<OrbFluid>({ ...FLUID_REST });
   const isDesk = typeof document !== 'undefined' && document.documentElement.classList.contains('dyli-window');
   // En el escritorio el lienzo es más grande que la caja: la estela del cuerpo y el slime caben sin cortarse.
-  const room = still ? 1 : isDesk ? 4.6 : 1.6;
+  const room = still ? 1 : isDesk ? 6 : 1.6;
+  // En el escritorio el lienzo es ANCHO (sus opciones salen en una fila a un lado) y de alto normal.
+  const roomX = isDesk && !still ? 11 : room;
 
   useEffect(() => {
     const canvas = ref.current;
@@ -103,9 +104,12 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
     const dpr = Math.min(room > 2 ? 1.25 : 2, window.devicePixelRatio || 1);
     // En el escritorio el lienzo es más grande que la caja (room): el cuerpo se queda atrás al moverse y el hilo del
     // slime se estira sin cortarse en el borde. La caja (y el diseño de alrededor) no cambia.
-    const S = Math.round(size * room * dpr);
-    canvas.width = canvas.height = S;
-    const gl = createOrbGL(canvas, false, { ink: !still });
+    const S = Math.round(size * roomX * dpr);
+    const SY = Math.round(size * room * dpr);
+    canvas.width = S;
+    canvas.height = SY;
+    // (19-nov: también quieto lleva su tinta pastel: «tiene que verse como en el escritorio» en el karaoke)
+    const gl = createOrbGL(canvas, false, { ink: true });
     const ctx2d = gl ? null : canvas.getContext('2d');
     let palette = SKIN_PALETTE[skinRef.current ?? getDyliSkin()];
     const offSkin = onDyliSkin(() => {
@@ -119,7 +123,7 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
       lastDraw: 0, last: performance.now(), lastActive: performance.now(),
     };
     const p: OrbParams = {
-      size: S, cx: S / 2, cy: S / 2, R: size * dpr * 0.36, time: 0, sx: 1, sy: 1, wave: 0, waveSpeed: 1, shift: 0, tiltLine: 0, barsAmt: 0,
+      size: S, sizeY: SY, cx: S / 2, cy: SY / 2, R: size * dpr * 0.36, time: 0, sx: 1, sy: 1, wave: 0, waveSpeed: 1, shift: 0, tiltLine: 0, barsAmt: 0,
       bars: a.bars, think: 0, tint: a.tint, tintAmt: 0, glow: 0, dim: 0, halo: 1, ripple: -1, jitter: 0, palette,
       eyes: { ...EYES_REST },
     };
@@ -148,7 +152,7 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
     let pokeTimes: number[] = [];
     const trailBuf = new Float32Array(48);
     // Salpicadura al caer en la barra de tareas: trocitos de su cuerpo que saltan y vuelven como atraídos por un imán.
-    type Bit = { x: number; y: number; vx: number; vy: number; r: number; born: number; delay: number; flat: number; wob: number; pinch: number };
+    type Bit = { x: number; y: number; vx: number; vy: number; r: number; r0: number; born: number; delay: number; flat: number; wob: number; pinch: number; merge: number };
     const splash = { lastLand: winMotion.landAt, list: [] as Bit[], px: winMotion.x, py: winMotion.y, shedAt: 0 };
     // Objetos de su líquido (gafas, libro, guitarra) y notas que flotan.
     const prop = { glasses: 0, book: 0, guitar: 0, notes: [] as { x: number; y: number; s: number; a: number; vx: number; born: number }[], noteAt: 0 };
@@ -158,6 +162,26 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
     const liquid = still ? null : new GlobeLiquid();
     const dance = { dir: 1, at: -1e9 };
     let strumAt = -1e9;
+    // un paso de baile: bota, cambia de lado e inyecta color
+    let danceStep = 0;
+    const danceBeat = (tm: number) => {
+      soft?.thump(1.1);
+      dance.dir = -dance.dir;
+      dance.at = tm;
+      const P = inkPal();
+      const col = P[1 + (danceStep++ % 3)]!;
+      ink(dance.dir * 0.35, -0.55, 0.2, dance.dir * 2.2, 3, col, 0.65);
+    };
+    // inyecciones de color escalonadas (ráfagas que siguen llegando durante la emoción)
+    const inkLater: { at: number; x: number; y: number; r: number; vx: number; vy: number; col: readonly number[]; k: number }[] = [];
+    const burstSeq = (tm: number, n: number, gap: number, fn: (i: number) => { x: number; y: number; r: number; vx: number; vy: number; col: readonly number[]; k: number }) => {
+      for (let i = 0; i < n; i++) inkLater.push({ at: tm + i * gap, ...fn(i) });
+    };
+    let floorCur = -1.06;
+    let wasAsleep = false;
+    let fallHold = -1e9;
+    let wingPhase = 0;
+    const menuAnchor = { on: false, x: 0, y: 0 };
     const liq = { prevBodyVy: 0, lastKick: musicEar.kickAt, audPhase: 0, bass: 0, high: 0, music: 0, lovePulse: 0 };
     if (!still) startMusicEar();
     // ---- Tinta en agua (inkSim.ts): gotas de color y empujones ----
@@ -232,6 +256,17 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
           // La tinta: cada emoción echa su color y lo mueve a su manera (como agitar un vaso con tinta).
           const P = inkPal();
           const fc1 = FLUID_MOODS[({ celebrate: 'celebrate', excited: 'celebrate', laugh: 'happy', angry: 'angry', surprise: 'surprise', sad: 'sad', cry: 'sad', love: 'love', dizzy: 'dizzy', question: 'question' } as Record<string, FluidMood>)[a.react.kind] ?? 'rest'];
+          // ráfagas que siguen llegando (más vida que una sola gota)
+          const kind0 = a.react.kind;
+          if (kind0 === 'celebrate' || kind0 === 'laugh' || kind0 === 'excited') burstSeq(now + 350, 3, 330, (i) => ({ x: (i - 1) * 0.5, y: -0.6, r: 0.18, vx: (i - 1) * 1.5, vy: 3.5, col: P[1 + (i % 3)]!, k: 0.7 }));
+          if (kind0 === 'angry') burstSeq(now + 250, 4, 260, () => ({ x: (Math.random() - 0.5) * 0.9, y: (Math.random() - 0.5) * 0.9, r: 0.2, vx: (Math.random() - 0.5) * 7, vy: (Math.random() - 0.5) * 7, col: fc1.c1, k: 0.85 }));
+          if (kind0 === 'dizzy') burstSeq(now + 150, 6, 220, (i) => { const an = i * 1.05; return { x: Math.cos(an) * 0.55, y: Math.sin(an) * 0.55, r: 0.18, vx: -Math.sin(an) * 4, vy: Math.cos(an) * 4, col: P[1 + (i % 3)]!, k: 0.7 }; });
+          if (kind0 === 'love') burstSeq(now + 500, 3, 500, () => ({ x: 0, y: 0, r: 0.32, vx: 0, vy: 0, col: [1, 0.55, 0.75], k: 0.75 }));
+          if (kind0 === 'sad' || kind0 === 'cry') burstSeq(now + 400, 3, 600, (i) => ({ x: (i - 1) * 0.35, y: 0.6, r: 0.2, vx: 0, vy: -1.4, col: [0.45, 0.6, 1], k: 0.6 }));
+          if (kind0 === 'fear') burstSeq(now, 3, 160, (i) => ({ x: (i - 1) * 0.3, y: 0.1, r: 0.15, vx: (i - 1) * 4, vy: -2, col: [0.8, 0.92, 1], k: 0.75 }));
+          if (kind0 === 'bored') burstSeq(now + 300, 2, 1400, (i) => ({ x: i ? 0.3 : -0.3, y: -0.2, r: 0.3, vx: 0, vy: 0.4, col: [0.6, 0.6, 0.66], k: 0.4 }));
+          if (kind0 === 'curious') burstSeq(now + 100, 4, 180, (i) => { const an = i * 1.57 + 0.4; return { x: Math.cos(an) * 0.3, y: Math.sin(an) * 0.3, r: 0.12, vx: Math.cos(an) * 3, vy: Math.sin(an) * 3, col: i % 2 ? [0.55, 1, 0.9] : [0.7, 0.85, 1], k: 0.75 }; });
+          if (kind0 === 'annoyed') burstSeq(now + 100, 2, 300, (i) => ({ x: i ? 0.4 : -0.4, y: 0, r: 0.25, vx: i ? -2 : 2, vy: 0.5, col: [0.62, 0.55, 0.78], k: 0.6 }));
           switch (a.react.kind) {
             case 'celebrate': case 'excited':
               for (let i = 0; i < 5; i++) { const x = -0.6 + i * 0.3; ink(x, -0.55, 0.22, (Math.random() - 0.5) * 2, 3.2 + Math.random() * 1.5, i % 2 ? fc1.c1 : fc1.c2, 0.7); }
@@ -300,6 +335,10 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
       if (rIs('celebrate', 2.1)) { glow = Math.max(glow, (0.5 + 0.5 * Math.max(0, Math.sin(re * 9))) * fade(2.1)); tint = GOLD; tintAmt = Math.max(tintAmt, 0.4 * fade(2.1)); }
       if (rIs('sad', 3.2) || rIs('cry', 3.8)) { const d = rk!.kind === 'cry' ? 3.8 : 3.2; const f = Math.min(easeOut(re / 0.8), 1 - easeInOut((re - d + 0.8) / 0.8)); tint = BLUE; tintAmt = Math.max(tintAmt, 0.5 * f); dim = Math.max(dim, 0.3 * f); }
       if (rIs('love', 2.6)) { const f = 1 - easeInOut((re - 2.0) / 0.6); tint = PINK; tintAmt = Math.max(tintAmt, 0.5 * f); glow = Math.max(glow, (0.25 + 0.5 * a.pulse) * f); }
+      if (rIs('fear', 2.2)) { const f = Math.min(easeOut(re / 0.1), 1 - easeInOut((re - 1.6) / 0.6)); tint = [0.75, 0.88, 1]; tintAmt = Math.max(tintAmt, 0.5 * f); dim = Math.max(dim, -0.2 * f); }
+      if (rIs('bored', 4.5)) { const f = Math.min(easeOut(re / 0.6), 1 - easeInOut((re - 3.8) / 0.7)); tint = [0.62, 0.62, 0.66]; tintAmt = Math.max(tintAmt, 0.45 * f); dim = Math.max(dim, 0.2 * f); }
+      if (rIs('curious', 2.6)) { const f = Math.min(easeOut(re / 0.3), 1 - easeInOut((re - 2.0) / 0.6)); tint = [0.55, 1, 0.9]; tintAmt = Math.max(tintAmt, 0.35 * f); glow = Math.max(glow, 0.35 * f); }
+      if (rIs('annoyed', 2.4)) { const f = Math.min(easeOut(re / 0.2), 1 - easeInOut((re - 1.8) / 0.6)); tint = [0.62, 0.55, 0.8]; tintAmt = Math.max(tintAmt, 0.4 * f); }
       if (rIs('angry', 2.4)) { const f = Math.min(easeOut(re / 0.25), 1 - easeInOut((re - 1.8) / 0.6)); tint = RED; tintAmt = Math.max(tintAmt, (0.45 + 0.15 * Math.sin(re * 14)) * f); }
       if (rIs('excited', 1.4) || rIs('laugh', 1.9)) glow = Math.max(glow, 0.3);
       if (rIs('surprise', 1.3)) glow = Math.max(glow, 0.7 * Math.exp(-re * 3));
@@ -354,10 +393,11 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
       const actT = act ? (now - dyliActivity.at) / 1000 : 0;
       if (act === 'read') {
         const line = actT % 2.6;
-        tx = line < 2.1 ? -0.5 + (line / 2.1) * 1.0 : 0.5 - ((line - 2.1) / 0.5) * 1.0; // izquierda → derecha, vuelve
-        ty = -0.55;
+        // lee: los ojos recorren la línea de izquierda a derecha despacio y vuelven rápido al principio de la siguiente
+        tx = line < 2.1 ? -0.6 + (line / 2.1) * 1.2 : 0.6 - ((line - 2.1) / 0.5) * 1.2;
+        ty = -0.28 - 0.04 * Math.floor((actT % 10.4) / 2.6);
       }
-      if (act === 'play') { tx = 0.55; ty = -0.4; }
+      if (act === 'dance') { tx = dance.dir * 0.35; ty = 0.15; }
       // Curiosidad: de vez en cuando ladea los ojos un instante.
       if (now > life.nextCurious && mood === 'idle') { life.curiousAt = now; life.nextCurious = now + 10000 + Math.random() * 12000; }
       const cu = life.curiousAt > 0 ? (now - life.curiousAt) / 1000 : 99;
@@ -366,7 +406,7 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
       if (hoverRef.current) { eHappy = 0.55; }
       if (mood === 'happy') eHappy = 0.8;
       if (act === 'sing') eHappy = 1;
-      if (act === 'play') eHappy = Math.max(eHappy, 0.55);
+      if (act === 'dance') eHappy = 1;
       if (act === 'read') eSquint = 0.15 * Math.sin(actT * 0.7);
       // Con música: ojos contentos que siguen el vaivén del baile.
       if (liq.music > 0.2 && mood !== 'sleep') { eHappy = Math.max(eHappy, 0.6 * liq.music); tx += dance.dir * 0.25 * liq.music * Math.exp(-(now - dance.at) / 400); }
@@ -398,6 +438,14 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
       if (rIs('angry', 2.4)) { const f = Math.min(easeOut(re / 0.12), 1 - easeInOut((re - 1.8) / 0.6)); eLid = 1; eLidAmt = 0.45 * f; eHappy = 0; ty = -0.15 * f; tx = 0; eSize = 1 - 0.08 * f; }
       // Cariño: corazones que laten con el pulso.
       if (rIs('love', 2.6)) { eHeart = 1; eHappy = 0; eSize = 1 + 0.12 * a.pulse; ty = 0.1; }
+      // Miedo: ojos muy abiertos y pequeños que tiemblan, mirando al peligro (el cursor).
+      if (rIs('fear', 2.2)) { const f = Math.min(easeOut(re / 0.1), 1 - easeInOut((re - 1.6) / 0.6)); eSize = 1 + 0.25 * f; eHappy = 0; eLid = -0.4; eLidAmt = 0.12 * f; tx += Math.sin(re * 40) * 0.08 * f; }
+      // Aburrimiento: párpados caídos, mira lento de un lado a otro y bosteza (se estira).
+      if (rIs('bored', 4.5)) { const f = Math.min(easeOut(re / 0.6), 1 - easeInOut((re - 3.8) / 0.7)); eLid = 0; eLidAmt = 0.55 * f; eHappy = 0; tx = Math.sin(re * 0.9) * 0.6 * f; ty = -0.2 * f; eOpen = Math.min(eOpen, 1 - 0.3 * f * Math.max(0, Math.sin(re * 1.4))); }
+      // Curiosidad: ojos grandes y brillantes, ladea la cabeza y mira al cursor.
+      if (rIs('curious', 2.6)) { const f = Math.min(easeOut(re / 0.3), 1 - easeInOut((re - 2.0) / 0.6)); eSize = 1 + 0.18 * f; eTilt = 0.32 * f * Math.sin(Math.min(1, re / 0.6) * Math.PI * 0.5); eSquint = -0.15 * f; }
+      // Inconformidad: párpados planos a media altura, mira hacia otro lado y resopla.
+      if (rIs('annoyed', 2.4)) { const f = Math.min(easeOut(re / 0.2), 1 - easeInOut((re - 1.8) / 0.6)); eLid = 0; eLidAmt = 0.5 * f; eHappy = 0; tx = -0.65 * f; ty = -0.1 * f; eSquint = 0.25 * f; }
       // Mareo: los ojos dan vueltas, cada vez más despacio.
       if (rIs('dizzy', 2.4)) { const spd = 11 * (1 - re / 2.4) + 2; const ang = re * spd; const f = 1 - easeInOut((re - 1.9) / 0.5); tx = Math.cos(ang) * 0.75 * f; ty = Math.sin(ang) * 0.6 * f; eTilt = Math.sin(re * 5) * 0.35 * f; eLook = 3; }
       // Hablar: los ojos se funden en la onda (con un poco de retención para que no parpadee entre palabras).
@@ -430,7 +478,7 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
       else if (mood === 'happy' || mood === 'tuned') fm = 'happy';
       if (rk && re < 3.6) {
         const map: Partial<Record<MascotReaction, FluidMood>> = {
-          celebrate: 'celebrate', excited: 'celebrate', laugh: 'happy', angry: 'angry', surprise: 'surprise', sad: 'sad', cry: 'sad', love: 'love', dizzy: 'dizzy', question: 'question',
+          celebrate: 'celebrate', excited: 'celebrate', laugh: 'happy', angry: 'angry', surprise: 'surprise', sad: 'sad', cry: 'sad', love: 'love', dizzy: 'dizzy', question: 'question', annoyed: 'question', fear: 'surprise', bored: 'sleep', curious: 'listening',
         };
         const m = map[rk.kind];
         const dur = rk.kind === 'cry' ? 3.6 : rk.kind === 'sad' ? 3 : rk.kind === 'surprise' ? 1.2 : 2.2;
@@ -453,8 +501,17 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
           slime.menuAt = now;
           slime.menu = !!document.querySelector('.dyli-arc.open');
         }
-        slime.lx -= (wvx * dt) / rCss;
-        slime.ly += (wvy * dt) / rCss;
+        // En caída libre (y justo al tocar la barra) el cuerpo va CON su caja: antes el muelle lo dejaba colgado arriba
+        // al soltarlo (la caja bajaba y la gota no) y luego la alcanzaba de golpe: parecía que se paraba antes de caer.
+        if (isDesk && (winMotion.falling || winMotion.dragging)) fallHold = now;
+        const freeFall = isDesk && !winMotion.dragging && now - fallHold < 160;
+        if (freeFall) {
+          slime.lx = approach(slime.lx, 0, 14, dt); slime.ly = approach(slime.ly, 0, 14, dt);
+          slime.vx = 0; slime.vy = 0;
+        } else {
+          slime.lx -= (wvx * dt) / rCss;
+          slime.ly += (wvy * dt) / rCss;
+        }
         const kk = grab.on ? 70 : 95;
         const cc = grab.on ? 8 : 7.5;
         const h = Math.min(dt, 1 / 60);
@@ -478,19 +535,27 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
         const axr = (vxr - acc.pvx) / Math.max(1e-3, dt), ayr = (vyr - acc.pvy) / Math.max(1e-3, dt);
         acc.pvx = vxr;
         acc.pvy = vyr;
-        acc.ax = approach(acc.ax, Math.max(-14, Math.min(14, axr)), 6, dt);
-        acc.ay = approach(acc.ay, Math.max(-14, Math.min(14, ayr)), 6, dt);
+        // gelatina: siente más la inercia (se estira y se recoge más al arrancar y al frenar)
+        acc.ax = approach(acc.ax, Math.max(-30, Math.min(30, axr)), 10, dt);
+        acc.ay = approach(acc.ay, Math.max(-30, Math.min(30, ayr)), 10, dt);
+        // Caída libre (19-nov, «que caiga de manera realista»): una gota que cae no siente la aceleración de su caída
+        // (va «sin peso», casi redonda, oscilando apenas); el golpe lo da el aterrizaje (splat). Antes la caída la
+        // empujaba hacia arriba con fuerza (se estiraba rara) y al frenar en seco la aplastaba dos veces.
+        if (isDesk && winMotion.falling) { acc.ax = approach(acc.ax, 0, 12, dt); acc.ay = approach(acc.ay, 0, 20, dt); acc.pvy = 0; }
         // Cómo es el agua según lo que siente.
         const tl: SoftLook = { ...SOFT_REST };
         // (el mareo empujaba SUMANDO a acc.ax, que es el filtro de la aceleración: con varios clics seguidos se
         // acumulaba fotograma a fotograma y la gota salía disparada de un lado a otro)
         let dizzyAx = 0, dizzyAy = 0;
-        if (mood === 'sleep') { tl.gravity = 1.8; tl.stiff = 0.8; }
+        // dormido se derrite poco a poco en un charquito; al despertar se rehace de un bote
+        if (mood === 'sleep') { tl.gravity = 3.4; tl.stiff = 0.45; tl.pressure = 0.75; }
+        if (mood !== 'sleep' && wasAsleep) soft.thump(2.2);
+        wasAsleep = mood === 'sleep';
         if (mood === 'happy' || mood === 'tuned') tl.hop = 0.35;
         if (rk && re < 3) {
           if (rk.kind === 'celebrate' || rk.kind === 'excited') tl.hop = 1;
           if (rk.kind === 'laugh') { tl.hop = 0.6; tl.tremble = 0.12; }
-          if (rk.kind === 'angry') { tl.tremble = 0.55; tl.stiff = 1.3; }
+          if (rk.kind === 'angry') { tl.tremble = 0.25; tl.stiff = 1.3; }
           if (rk.kind === 'sad' || rk.kind === 'cry') { tl.gravity = 3.2; tl.stiff = 0.7; }
           if (rk.kind === 'surprise' && re < 0.6) tl.pressure = 2.2;
           if (rk.kind === 'love') tl.pressure = 1 + 0.6 * a.pulse;
@@ -512,9 +577,10 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
           tl.gravity *= 1 + 1.3 * (1 - rise);
           tl.pressure *= 0.9 + 0.1 * rise;
         }
-        for (const k of ['stiff', 'pressure', 'damp', 'gravity', 'tremble', 'hop'] as const) look[k] = approach(look[k], tl[k], 6, dt);
+        if (isDesk && winMotion.falling) { tl.gravity = 0.12; tl.stiff = Math.max(tl.stiff, 1.15); tl.pressure = Math.max(tl.pressure, 1); }
+        for (const k of ['stiff', 'pressure', 'damp', 'gravity', 'tremble', 'hop'] as const) look[k] = approach(look[k], tl[k], winMotion.falling && isDesk ? 14 : 6, dt);
         // Agarrar: el punto del borde que coges va con tu mano; el resto lo sigue como agua espesa.
-        if (grab.on && !soft.grab) soft.grabAt(grab.gx, grab.gy - 0.3);
+        if (grab.on && !soft.grab && !isDesk) soft.grabAt(grab.gx, grab.gy - 0.3);
         if (soft.grab) {
           if (!grab.on) soft.grab = null;
           else { soft.grab.x = grab.gx; soft.grab.y = grab.gy - 0.3; }
@@ -525,7 +591,12 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
         if (isDesk) iax += winMotion.lean * 3.2;
         // cantar: se mece despacio; tocar: rasguea a ritmo (golpecitos)
         if (act === 'sing') iax += Math.sin(t * 3.2) * 2.6;
-        if (act === 'play') { iax += Math.sin(t * 7.5) * 1.2; if (Math.sin(t * 7.5) > 0.985) soft.thump(0.35); }
+        // bailar: se mece de lado a lado a ritmo y bota en cada golpe (sin golpes, a su propio ritmo)
+        if (act === 'dance') {
+          const ph = (now - dyliActivity.at) / 1000;
+          iax += Math.sin(ph * Math.PI * 2 * 1.05) * 6;
+          if (now - strumAt > 700 && Math.sin(ph * Math.PI * 2 * 2.1) > 0.97) { strumAt = now; danceBeat(now); }
+        }
         // Baila con la música: en cada golpe se mece hacia el otro lado (y el golpe la hace botar: soft.thump).
         if (liq.music > 0.15) iax += dance.dir * 7 * liq.music * Math.exp(-(now - dance.at) / 200);
         if (!isDesk) {
@@ -544,10 +615,28 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
         }
         // La barra de tareas es un suelo DE VERDAD para su cuerpo: se apoya, se aplasta y rebota contra ella. Si está
         // lejos (menú abierto, de visita, en el aire), flota sin suelo.
-        if (isDesk && winMotion.floor < 1e8) {
+        // Pegado a una pared o al techo: esa es su superficie (la barra no cuenta); volando o en tu mano: sin suelo.
+        soft.wall = null;
+        if (isDesk && (winMotion.surface === 'left' || winMotion.surface === 'right' || winMotion.surface === 'top')) {
+          const dd = -(winMotion.wallDist * dpr) / p.R + 0.05;
+          soft.wall = winMotion.surface === 'left' ? { nx: 1, ny: 0, d: dd } : winMotion.surface === 'right' ? { nx: -1, ny: 0, d: dd } : { nx: 0, ny: -1, d: dd };
+          soft.airborne = true;
+        } else if (isDesk && winMotion.surface === 'air') {
+          soft.airborne = true;
+        } else if (isDesk && winMotion.floor < 1e8) {
           const f = -(winMotion.floor * dpr) / p.R - 0.3 - body.y * 0.3;
-          soft.airborne = f < -1.75;
-          soft.floor = Math.max(-1.75, f);
+          let lowest = 9;
+          for (const q of soft.pts) lowest = Math.min(lowest, q.y);
+          if (f < -1.75) {
+            soft.airborne = true;
+            floorCur = lowest - 0.02; // en el aire el suelo «espera» justo debajo de la gota
+          } else {
+            soft.airborne = false;
+            // al tocar la barra, el suelo sube hasta su sitio poco a poco (como una gota que se asienta), no de golpe:
+            // aparecer de repente por encima de la gota la comprimía entera en un fotograma y casi desaparecía
+            floorCur = Math.min(f, Math.max(floorCur, Math.min(f, lowest - 0.02)) + dt * 2.2);
+            soft.floor = Math.max(-1.75, floorCur);
+          }
         }
         soft.step(dt, iax, iay, look);
         p.ring = soft.ring;
@@ -556,7 +645,8 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
       if (liquid) {
         const ear = hearMusic(now);
         // Su propia voz también suena en el PC: mientras habla no «baila» con ella.
-        const allow = ear.active && mood !== 'sleep' && a.speak < 0.05 ? 1 : 0;
+        // baila y salta solo con instrumentos (música), no con voces hablando
+        const allow = ear.active && mood !== 'sleep' && a.speak < 0.05 ? Math.max(0, Math.min(1, (ear.instrument - 0.4) / 0.3)) : 0;
         liq.music = approach(liq.music, allow * Math.min(1, ear.level * 3), 3, dt);
         liq.bass = approach(liq.bass, ear.bass * liq.music, 18, dt);
         liq.high = approach(liq.high, ear.high * liq.music, 14, dt);
@@ -567,7 +657,7 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
             dance.dir = -dance.dir;
             dance.at = now;
             // tocando contigo: rasguea en el golpe y toca una nota del acorde
-            if (isDesk && dyliActivity.kind === 'play') { strumAt = now; jamNote(ear.kick); }
+            if (isDesk && dyliActivity.kind === 'dance') { strumAt = now; danceBeat(now); }
             const k = ear.kick * liq.music;
             liquid.shake(0.3 * k, 0.55 * k);
             // gota sobre un altavoz: cada golpe levanta tinta desde el fondo (graves cálidos, agudos fríos)
@@ -603,30 +693,41 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
         liquid.step(dt, { ax: stAx, ay: stAy });
         liquid.pack(0.035);
         p.liquid = { a: liquid.packA, b: liquid.packB, theta: liquid.theta, sx: liquid.sx, sy: liquid.sy, turb: liquid.turb };
+        for (let i = inkLater.length - 1; i >= 0; i--) {
+          const q2 = inkLater[i]!;
+          if (now >= q2.at) { ink(q2.x, q2.y, q2.r, q2.vx, q2.vy, q2.col, q2.k); inkLater.splice(i, 1); }
+        }
         if (gl?.ink) {
           // Tinta: se alimenta sola de vez en cuando (gotitas que entran por el borde y se enroscan), siente la inercia
           // y el peso de la emoción, gira con el remolino y hierve con la agitación.
           if (now > inkState.nextFeed) {
-            inkState.nextFeed = now + (mood === 'sleep' ? 2600 : 900 + Math.random() * 700);
+            // 19-nov: «su forma predeterminada, con óleo girando en su interior» (el negro no gustaba): entra óleo a
+            // menudo para que llene el cristal
+            inkState.nextFeed = now + (mood === 'sleep' ? 1800 : 420 + Math.random() * 380);
             const an = Math.random() * Math.PI * 2;
             const P = inkPal();
             const col = mood === 'idle' || mood === 'sleep' ? P[1 + (inkState.feedI++ % 3)]! : fluid.c1;
-            ink(Math.cos(an) * 0.72, Math.sin(an) * 0.72, 0.1, -Math.sin(an) * 2.2 - Math.cos(an) * 0.9, Math.cos(an) * 2.2 - Math.sin(an) * 0.9, col, mood === 'sleep' ? 0.35 : 0.6);
+            // hilos finos a distintas distancias del centro: con el giro forman brazos, como una galaxia
+            const rr = 0.4 + Math.random() * 0.35;
+            ink(Math.cos(an) * rr, Math.sin(an) * rr, 0.09, -Math.sin(an) * 2.6 - Math.cos(an) * 0.5, Math.cos(an) * 2.6 - Math.sin(an) * 0.5, col, mood === 'sleep' ? 0.5 : 0.85);
           }
           if (a.speak > 0.3 && now - inkState.lastSpeakSplat > 260) {
             inkState.lastSpeakSplat = now;
             ink((Math.random() - 0.5) * 0.3, -0.25, 0.14, (Math.random() - 0.5) * 1.2, 1.4 * a.speak, fluid.c2, 0.3);
           }
           const gravity = (liquid.weight - 1) * 2.2;
+          // siempre gira como una galaxia (el remolino que antes solo salía al pensar); pensando, más deprisa
+          const galaxy = mood === 'sleep' ? 0.7 : 1.9;
+          const om = Math.abs(liquid.omega) > galaxy ? liquid.omega : galaxy * (liquid.omega < 0 ? -1 : 1);
           p.ink = {
             dt,
             ax: -stAx * 0.35,
             ay: -stAy * 0.35 - gravity,
-            omega: liquid.omega,
-            spin: Math.min(1, Math.abs(liquid.omega) / 3) * 0.8,
+            omega: om,
+            spin: Math.min(1, Math.abs(om) / 3) * 0.8,
             stir: 0.18 + liquid.turb * 0.9 + liq.music * 0.25,
             curl: 24,
-            keep: mood === 'sleep' ? 0.78 : 0.8,
+            keep: mood === 'sleep' ? 0.84 : 0.88,
           };
         }
       }
@@ -725,6 +826,36 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
             by += 0.04 * easeOut(re / 0.6) * (1 - easeInOut((re - 2.0) / 0.6));
             bsq += 0.02 * Math.sin(re * 3);
             break;
+          case 'fear': {
+            // se encoge, se echa para atrás y tiembla
+            const f = Math.min(easeOut(re / 0.08), 1 - easeInOut((re - 1.6) / 0.6));
+            bsc -= 0.12 * f;
+            bx += 0.02 * Math.sin(re * 55) * f;
+            bsq -= 0.06 * f;
+            break;
+          }
+          case 'bored': {
+            // bostezo: se estira hacia arriba despacio y suspira hacia abajo
+            const f = Math.min(easeOut(re / 0.6), 1 - easeInOut((re - 3.8) / 0.7));
+            bsq += 0.09 * Math.max(0, Math.sin(re * 1.4)) * f - 0.04 * f;
+            by -= 0.03 * f;
+            break;
+          }
+          case 'curious': {
+            // se inclina y se acerca un poco, con un saltito al darse cuenta
+            const f = Math.min(easeOut(re / 0.3), 1 - easeInOut((re - 2.0) / 0.6));
+            bx += 0.06 * f;
+            by += 0.02 * Math.exp(-Math.pow((re - 0.25) / 0.12, 2));
+            bsq += 0.04 * f;
+            break;
+          }
+          case 'annoyed': {
+            // resoplido: se encoge un poco y da una sacudida de lado
+            const f = Math.min(easeOut(re / 0.15), 1 - easeInOut((re - 1.8) / 0.6));
+            bsq -= 0.05 * f;
+            bx += 0.03 * Math.sin(re * 22) * Math.exp(-re * 3);
+            break;
+          }
           case 'dizzy': {
             const f = 1 - easeInOut((re - 1.9) / 0.5);
             bx += 0.02 * Math.cos(re * 7) * f;
@@ -757,7 +888,7 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
       if (soft) {
         // Gota de agua: el centro es su centro de masas (el suelo está en el fondo de la caja).
         p.cx = S / 2 + (soft.cx + body.x * 0.3) * p.R;
-        p.cy = S / 2 - (soft.cy + 0.3 + body.y * 0.3) * p.R;
+        p.cy = SY / 2 - (soft.cy + 0.3 + body.y * 0.3) * p.R;
         p.sx = 1 + breath * 0.5;
         p.sy = 1 + breath * 0.5;
         p.anchor = undefined;
@@ -765,8 +896,14 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
         const dl = dropsState.list;
         const since = (now - dropsState.at) / 1000;
         const out: typeof dropAnim.list = [];
+        if (isDesk && dropsState.open && !menuAnchor.on) { menuAnchor.on = true; menuAnchor.x = winMotion.x; menuAnchor.y = winMotion.y; }
+        if (!dropsState.open && since > 0.6) menuAnchor.on = false;
+        // una vez fuera, las gotas son independientes: se quedan quietas en la pantalla aunque Dyli se acomode
+        const mdx = menuAnchor.on ? (menuAnchor.x - winMotion.x) / rCss : 0, mdy = menuAnchor.on ? -(menuAnchor.y - winMotion.y) / rCss : 0;
+        dropsState.shift.x = mdx * rCss;
+        dropsState.shift.y = -mdy * rCss;
         if (isDesk && dl.length && (dropsState.open || since < 0.6)) {
-          const bx = (p.cx - S / 2) / p.R, by = -(p.cy - S / 2) / p.R;
+          const bx = (p.cx - S / 2) / p.R, by = -(p.cy - SY / 2) / p.R;
           const c1 = 1.70158, c3 = c1 + 1;
           const backOut = (x: number) => 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
           dl.forEach((d, i) => {
@@ -782,131 +919,147 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
             }
             if (e <= 0.001) return;
             // flotan ±4 px a su ritmo
-            const fx = (4 * Math.sin(t * 1.3 + i * 1.7)) / rCss, fy = (4 * Math.cos(t * 1.1 + i * 2.3)) / rCss;
-            const tx = d.x / rCss + fx * Math.min(1, e), ty = -d.y / rCss + fy * Math.min(1, e);
+            // flotan como gotas de mercurio suspendidas (cada una a su ritmo)
+            // flotan muy poco (antes se movían demasiado en su sitio)
+            // (19-nov: «tiemblan mucho, como gelatina»: casi quietas, un vaivén lento de 1 px)
+            const fx = (0.5 * Math.sin(t * 0.8 + i * 1.7)) / rCss, fy = (0.9 * Math.cos(t * 0.7 + i * 2.3)) / rCss;
+            const tx = d.x / rCss + fx * Math.min(1, e) + mdx * Math.min(1, e), ty = -d.y / rCss + fy * Math.min(1, e) + mdy * Math.min(1, e);
             const hov = dropsState.hover === i ? 1 : 0;
             const act = dropsState.active.includes(i) ? 2 : 0;
             const rr = (d.r / rCss) * (0.35 + 0.65 * Math.min(1, e)) * (hov ? 1.1 : 1);
-            out.push({ x: tx * e - bx, y: ty * e - by, r: rr, e: Math.min(1, e), strand, state: hov + act });
+            // líquidas: al brotar se estiran en su camino y tiemblan; con el ratón encima se hinchan y ondulan
+            const sproutV = dropsState.open ? Math.max(0, 1 - Math.min(1, e)) * 5 : 0;
+            // (18-nov: sin hilos: «salen líneas o estelas muy raras»; las gotas brotan y se funden solo al tocarse)
+            void strand;
+            out.push({ x: tx * e - bx, y: ty * e - by, r: rr, e: Math.min(1, e), strand: 0, state: hov + act, vx: tx * sproutV, vy: ty * sproutV, flat: 0, wob: dropsState.open ? 0.25 * Math.max(0, 1 - since / 0.7) : 0 });
             // El icono va DENTRO de su gota: sigue su posición, su tamaño y su vaivén (antes se quedaba quieto encima).
             const lv = (dropsState.live[i] ??= { dx: 0, dy: 0, s: 1, rot: 0, o: 0 });
-            lv.dx = tx * e * rCss - d.x;
-            lv.dy = -ty * e * rCss - d.y;
+            lv.dx = (tx - mdx * Math.min(1, e)) * e * rCss - d.x;
+            lv.dy = -(ty - mdy * Math.min(1, e)) * e * rCss - d.y;
             lv.s = (rr * rCss) / d.r;
-            lv.rot = 8 * Math.sin(t * 1.3 + i * 1.7) * Math.min(1, e);
+            lv.rot = 0;
             lv.o = Math.max(0, Math.min(1, (e - 0.55) / 0.35));
           });
         }
         for (let i = 0; i < dropsState.live.length; i++) if (i >= dl.length || !out.length) dropsState.live[i]!.o = 0;
-        // ---- ¡Plaf! (desk/useDrift.ts marca cuándo tocó la barra) ----
-        if (isDesk && winMotion.landAt > splash.lastLand) {
-          splash.lastLand = winMotion.landAt;
-          // impacto según la velocidad al llegar (de poca altura casi nada: una gota real apenas se achata)
-          const impact = Math.max(0.05, Math.min(1.4, winMotion.landV / 1600));
-          // se estampa: se aplasta y se esparce un poco, luego se recoge temblando (más fuerte lo dejaba en una lámina
-          // de 1-2 px que parecía desaparecer)
-          soft.splat(impact * 0.45);
-          const n = impact < 0.35 ? 0 : Math.round(3 + 5 * impact); // solo salpica si cae con fuerza
-          for (let i = 0; i < n; i++) {
-            // brotan del borde, hacia fuera y hacia arriba (a los dos lados), como una gota que se estrella
-            const side = i % 2 ? 1 : -1;
-            const a = (0.15 + 0.55 * Math.random()) * (Math.PI / 2);
-            const sp = (3.6 + Math.random() * 3.4) * impact;
-            splash.list.push({ x: side * (1.0 + Math.random() * 0.15), y: -0.55 + Math.random() * 0.3, vx: side * Math.cos(a) * sp, vy: Math.sin(a) * sp * 1.15, r: 0.09 + Math.random() * 0.1, born: now, delay: 1.3 + Math.random() * 0.9, flat: 0, wob: 0.6, pinch: 1 });
-          }
-          if (splash.list.length > 12) splash.list.splice(0, splash.list.length - 12);
-        }
-        // Agitarlo o moverlo deprisa mientras lo llevas: se desarma, suelta trozos que se quedan atrás en la pantalla
-        // y luego vuelven a juntarse (imán).
+        // ---- Gotas que se separan de su cuerpo (18-nov, rehecho mirando gotas reales de agua y mercurio) ----
+        // Nacen de su superficie creciendo, con un cuello que se adelgaza y se corta; en el aire son redondas (tensión
+        // superficial); al chocar con la barra rebotan un poco y quedan como perlitas; luego RUEDAN por la barra hacia él
+        // y, al tocarlo, se forma un puente y se funden poco a poco. Pocas y de buen tamaño (nada de motas de polvo).
         const rS = rCss * Math.max(0.3, winMotion.scale);
         const bdx = (winMotion.x - splash.px) / rS, bdy = -(winMotion.y - splash.py) / rS;
         splash.px = winMotion.x;
         splash.py = winMotion.y;
-        if (isDesk && winMotion.dragging) {
-          const spd = Math.hypot(bdx, bdy) / Math.max(1e-3, dt); // radios/s
-          if (spd > 14 && now - splash.shedAt > 70 && splash.list.length < 12) {
-            splash.shedAt = now;
-            const ux = bdx / (Math.hypot(bdx, bdy) || 1), uy = bdy / (Math.hypot(bdx, bdy) || 1);
-            const k = Math.min(2, spd / 30);
-            for (let i = 0; i < (spd > 40 ? 2 : 1); i++) {
-              // del lado de atrás (el agua se queda atrás al tirar de ella)
-              const sa = (Math.random() - 0.5) * 1.6;
-              const ox = -ux * Math.cos(sa) + uy * Math.sin(sa), oy = -uy * Math.cos(sa) - ux * Math.sin(sa);
-              splash.list.push({ x: ox * 0.95, y: oy * 0.95, vx: ox * 1.5 * k, vy: oy * 1.5 * k, r: 0.07 + Math.random() * 0.05 * k, born: now, delay: 1.0 + Math.random() * 0.8, flat: 0, wob: 0.5, pinch: 1 });
+        const floorY = isDesk && winMotion.floor < 1e8 ? (p.cy - (SY / 2 + winMotion.floor * dpr)) / p.R : -1.06 - (soft.cy + 0.3);
+        const spawn = (ang: number, sp: number, r0: number, delay: number) => {
+          if (splash.list.length >= 6) return;
+          splash.list.push({ x: Math.cos(ang) * 0.8, y: Math.sin(ang) * 0.8, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, r: 0.03, r0, born: now, delay, flat: 0, wob: 0.4, pinch: 1, merge: 0 });
+        };
+        if (isDesk && winMotion.landAt > splash.lastLand) {
+          splash.lastLand = winMotion.landAt;
+          const impact = Math.max(0.05, Math.min(1.4, winMotion.landV / 2600));
+          soft.splat(impact * 0.6);
+          if (impact >= 0.45) {
+            const n = 2 + Math.round(2.5 * impact);
+            for (let k = 0; k < n; k++) {
+              const side = k % 2 ? 1 : -1;
+              // salen bajas, en abanico a los lados (como las coronas de una gota que cae)
+              const ang = side > 0 ? 0.18 + Math.random() * 0.5 : Math.PI - 0.18 - Math.random() * 0.5;
+              spawn(ang, (1.8 + Math.random() * 1.6) * impact, 0.12 + Math.random() * 0.07, 1.0 + Math.random() * 0.6);
             }
           }
         }
+        if (isDesk && winMotion.dragging) {
+          // agitarlo fuerte: se le escapa alguna gota grande por el lado de atrás (no polvo), que luego vuelve
+          const spd = Math.hypot(bdx, bdy) / Math.max(1e-3, dt);
+          if (false && spd > 22 && now - splash.shedAt > 420) {
+            splash.shedAt = now;
+            const ang = Math.atan2(-bdy, -bdx) + (Math.random() - 0.5) * 0.6;
+            spawn(ang, 1.2, 0.15 + Math.random() * 0.06, 0.55);
+          }
+        }
         if (splash.list.length) {
-          // el suelo de los trozos es la barra de tareas (bloque sólido); en la app, el suelo propio de la gota
-          const floorY = isDesk && winMotion.floor < 1e8 ? (p.cy - (S / 2 + winMotion.floor * dpr)) / p.R : -1.06 - (soft.cy + 0.3);
           const keep: typeof splash.list = [];
           for (const d of splash.list) {
             const age = (now - d.born) / 1000;
-            // los trozos están en la PANTALLA: si el cuerpo se mueve, ellos se quedan donde estaban
+            // las gotas están en la PANTALLA: si el cuerpo se mueve, ellas se quedan donde estaban
             d.x -= bdx;
             d.y -= bdy;
-            // vuelo con gravedad; rebote suave contra la barra
-            d.vy -= 13 * dt;
-            // el imán: pasado un instante, cada trozo vuelve hacia su cuerpo cada vez con más fuerza
-            const mag = Math.max(0, Math.min(1, (age - d.delay) / 1.4));
-            if (mag > 0) {
-              // primero se arrastran despacio hacia él (como gotas de mercurio que se buscan) y al final se unen
-              const k = 6 + 26 * mag * mag;
-              d.vx += (-d.x * k - d.vx * 4.5 * mag) * dt;
-              d.vy += (-(d.y + 0.1) * k - d.vy * 4.5 * mag) * dt + 13 * dt * mag;
-            }
-            d.x += d.vx * dt;
-            d.y += d.vy * dt;
-            // en la barra se quedan como charquitos (rozan y frenan) hasta que el imán los llama
-            // en la barra se aplastan como charquitos que tiemblan (rozan y frenan) hasta que el imán los llama
-            const onFloor = d.y - d.r <= floorY + 0.01;
-            if (d.y - d.r < floorY) {
-              if (d.vy < -1.5) d.wob = Math.min(1, d.wob + Math.min(1, -d.vy / 6));
-              d.y = floorY + d.r;
-              if (d.vy < 0) d.vy *= -0.12;
-              d.vx *= Math.exp(-dt * 5);
-            }
-            d.flat += ((onFloor ? 0.75 : 0) - d.flat) * (1 - Math.exp(-dt * (onFloor ? 14 : 6)));
-            d.wob *= Math.exp(-dt * 3.5);
-            // al salir, un hilo de su cuerpo se estira y se corta (como una gota que se desprende)
-            d.pinch = Math.max(0, d.pinch - dt / 0.16);
+            // tamaño: crece al nacer (sale de él) y se funde al volver
+            d.r += ((d.merge > 0 ? 0 : d.r0) - d.r) * (1 - Math.exp(-dt * (d.merge > 0 ? 5 : 14)));
+            d.pinch = Math.max(0, d.pinch - dt / 0.2);
+            const onFloor = d.y - d.r <= floorY + 0.005;
             const dist = Math.hypot(d.x, d.y);
-            // al llegar se funde con el cuerpo
-            if (mag > 0.6 && dist < 0.85) d.r -= dt * 1.6;
-            // que no se pierdan fuera del lienzo
-            if (dist > 5.2) { d.x *= 5.2 / dist; d.y *= 5.2 / dist; }
-            if (d.r > 0.015 && age < 7) keep.push(d);
-            if (out.length < 12 && d.r > 0.015) {
-              // el hilo solo se ve cerca de él (lejos eran patas de araña larguísimas)
-              const strand = dist > 1.9 ? 0 : Math.max(d.pinch * Math.max(0, 1 - (dist - 1.1) / 0.8), mag > 0 ? Math.max(0, Math.min(1, 1 - (dist - 0.9) / 0.7)) * mag : 0);
-              out.push({ x: d.x, y: d.y, r: d.r, e: 1, strand, state: 0, vx: d.vx, vy: d.vy, flat: d.flat, wob: d.wob });
-            }
-          }
-          // dos trozos que se tocan se funden en uno (el área se conserva, como el agua)
-          for (let a1 = 0; a1 < keep.length; a1++) {
-            for (let b1 = a1 + 1; b1 < keep.length; b1++) {
-              const A = keep[a1]!, B = keep[b1]!;
-              if (A.r <= 0 || B.r <= 0) continue;
-              if (Math.hypot(A.x - B.x, A.y - B.y) < (A.r + B.r) * 0.8) {
-                const wa = A.r * A.r, wb = B.r * B.r;
-                A.x = (A.x * wa + B.x * wb) / (wa + wb);
-                A.y = (A.y * wa + B.y * wb) / (wa + wb);
-                A.vx = (A.vx * wa + B.vx * wb) / (wa + wb);
-                A.vy = (A.vy * wa + B.vy * wb) / (wa + wb);
-                A.r = Math.sqrt(wa + wb);
-                A.wob = Math.min(1, A.wob + 0.5);
-                A.delay = Math.min(A.delay, B.delay);
-                B.r = 0;
+            if (d.merge > 0) {
+              // fundiéndose: se desliza hacia dentro por el puente
+              d.merge = Math.min(1, d.merge + dt * 3);
+              d.x += (-d.x) * (1 - Math.exp(-dt * 6));
+              d.y += (-d.y) * (1 - Math.exp(-dt * 6));
+            } else {
+              d.vy -= 13 * dt; // gravedad
+              if (age > d.delay && onFloor) {
+                // rueda por la barra hacia él (como una gota de mercurio que vuelve a su charco)
+                const dir = Math.sign(-d.x) || 1;
+                d.vx += dir * 7 * dt;
+                d.vx = Math.max(-2.6, Math.min(2.6, d.vx));
+              } else if (age > d.delay && !onFloor && dist < 2.2) {
+                // en el aire pero cerca: lo atrae (cohesión)
+                d.vx += (-d.x / dist) * 9 * dt;
+                d.vy += (-d.y / dist) * 9 * dt;
               }
+              d.x += d.vx * dt;
+              d.y += d.vy * dt;
+              if (d.y - d.r < floorY) {
+                if (d.vy < -1.2) { d.wob = Math.min(1, d.wob + Math.min(1, -d.vy / 5)); d.vy *= -0.28; } else d.vy = 0;
+                d.y = floorY + d.r;
+                if (age <= d.delay) d.vx *= Math.exp(-dt * 4);
+              }
+              // al tocar su cuerpo (o llegar rodando), puente y se funde
+              if (age > d.delay * 0.6 && dist < 0.95 + d.r) d.merge = 0.01;
+            }
+            d.flat += ((onFloor ? 0.35 : 0) - d.flat) * (1 - Math.exp(-dt * 10));
+            d.wob *= Math.exp(-dt * 4);
+            if (dist > 5.2) { d.x *= 5.2 / dist; d.y *= 5.2 / dist; }
+            if ((d.merge < 1 || d.r > 0.02) && age < 8) keep.push(d);
+            if (out.length < 12 && d.r > 0.015) {
+              // hilo: el cuello al nacer (se corta) y el puente al volver
+              const neck = d.pinch > 0 && dist < 1.6 ? d.pinch : 0;
+              const bridge = d.merge > 0 ? Math.min(1, d.merge * 3) : 0;
+              void neck; void bridge;
+              out.push({ x: d.x, y: d.y, r: d.r, e: 1, strand: 0, state: 0, vx: d.vx * 0.5, vy: d.vy * 0.5, flat: d.flat, wob: d.wob });
             }
           }
-          splash.list = keep.filter((b2) => b2.r > 0);
+          // dos gotas que se tocan se funden (la grande se queda con el agua de la pequeña, sin saltos)
+          for (const A of keep) for (const B of keep) {
+            if (A === B || A.merge > 0 || B.merge > 0 || A.r0 < B.r0) continue;
+            if (Math.hypot(A.x - B.x, A.y - B.y) < (A.r + B.r) * 0.85) {
+              A.r0 = Math.sqrt(A.r0 * A.r0 + B.r0 * B.r0);
+              A.wob = Math.min(1, A.wob + 0.4);
+              B.r0 = 0;
+              B.merge = 1;
+              B.x = A.x;
+              B.y = A.y;
+            }
+          }
+          splash.list = keep;
+        }
+        // Manos de su propio líquido que sujetan el libro o tocan la guitarra (brazos = hilo grueso hasta el cuerpo).
+        if (isDesk && dyliActivity.kind && out.length < 10) {
+          const ak2 = dyliActivity.kind;
+          const grow = Math.min(1, (now - dyliActivity.at) / 500);
+          const hand = (px: number, py: number, r: number) => out.push({ x: px / rCss, y: -py / rCss, r: r * grow, e: 1, strand: 1, state: 0 });
+          if (ak2 === 'read') {
+            // sujeta el libro por arriba, por las dos esquinas que asoman sobre la barra
+            const top = winMotion.floor - orbFace.y - PROP_GEOM.bookShow + 4;
+            hand(-PROP_GEOM.bookHalfW + 3, top, 0.12);
+            hand(PROP_GEOM.bookHalfW - 3, top, 0.12);
+          }
         }
         // Estela que es su propio cuerpo (18-nov: «la estela de agua debe ser del cuerpo de Dyli»): un hilo de agua que
         // sale de él y sigue el camino que acaba de recorrer, cada vez más fino.
         p.trailN = 0;
         if (isDesk && winMotion.trail.length > 1) {
-          const bxr = (p.cx - S / 2) / p.R, byr = -(p.cy - S / 2) / p.R;
+          const bxr = (p.cx - S / 2) / p.R, byr = -(p.cy - SY / 2) / p.R;
           const tr = winMotion.trail;
           const sc = Math.max(0.3, winMotion.scale);
           let n = 0;
@@ -930,7 +1083,7 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
         p.drops = out;
       } else {
         p.cx = S / 2 + (body.x + slime.lx) * p.R;
-        p.cy = S / 2 - (body.y + slime.ly) * p.R + (1 - p.sy) * p.R * 0.6 - Math.sin(t * 1.1) * p.R * 0.017;
+        p.cy = SY / 2 - (body.y + slime.ly) * p.R + (1 - p.sy) * p.R * 0.6 - Math.sin(t * 1.1) * p.R * 0.017;
         p.anchor = slime.amt > 0.002 ? { x: grab.gx - body.x - slime.lx, y: grab.gy - body.y - slime.ly, amt: slime.amt } : undefined;
       }
       // Posición con decimales de la ventana que pasea (va a píxeles enteros): se dibuja la parte decimal.
@@ -946,21 +1099,26 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
           const ang = (k / 32) * Math.PI * 2 - Math.PI;
           lo = Math.max(lo, -Math.sin(ang) * soft.ring[k]! * p.sy);
         }
-        winMotion.bottom = (p.cy - S / 2 + lo * p.R * 1.06) / dpr;
+        winMotion.bottom = (p.cy - SY / 2 + lo * p.R * 1.06) / dpr;
       }
-      p.floorY = isDesk && winMotion.floor < 1e8 ? S / 2 + winMotion.floor * dpr : undefined;
+      p.floorY = isDesk && winMotion.floor < 1e8 ? SY / 2 + winMotion.floor * dpr : undefined;
+      // alas de líquido: salen al volar y aletean
+      wingPhase += dt * (winMotion.gliding ? 7 : 13);
+      p.wings = isDesk && winMotion.flying > 0.02 ? { amt: winMotion.flying, flap: wingPhase } : undefined;
       // ---- Objetos de su propio líquido (desk/activities.tsx): brotan despacio y al terminar se reabsorben ----
       if (isDesk) {
         const ak = dyliActivity.kind;
         const at2 = ak ? (now - dyliActivity.at) / 1000 : 0;
         const toward = (cur: number, target: number) => cur + (target - cur) * (1 - Math.exp(-dt * (target > cur ? 2.6 : 3.2)));
-        prop.glasses = toward(prop.glasses, ak === 'read' ? 1 : 0);
-        prop.book = toward(prop.book, ak === 'read' && at2 > 0.5 ? 1 : 0);
-        prop.guitar = toward(prop.guitar, ak === 'play' ? 1 : 0);
+        // (2.ª versión: gafas, libro y guitarra son dibujos de verdad en DyliProps; aquí solo las notas de líquido y sus
+        // manos de líquido, que los sujetan)
+        prop.glasses = 0;
+        prop.book = 0;
+        prop.guitar = 0;
         // notas: gotitas con forma de corchea que salen de arriba y suben meciéndose
-        if ((ak === 'sing' || ak === 'play') && now - prop.noteAt > 650 && prop.notes.length < 4) {
+        if ((ak === 'sing' || ak === 'dance') && now - prop.noteAt > 650 && prop.notes.length < 4) {
           prop.noteAt = now;
-          prop.notes.push({ x: (ak === 'play' ? 0.7 : 0) + (Math.random() - 0.5) * 0.4, y: 0.9, s: 0.26 + Math.random() * 0.1, a: 0, vx: (Math.random() - 0.5) * 0.4, born: now });
+          prop.notes.push({ x: (ak === 'dance' ? (Math.random() - 0.5) * 1.2 : 0) + (Math.random() - 0.5) * 0.4, y: 0.9, s: 0.26 + Math.random() * 0.1, a: 0, vx: (Math.random() - 0.5) * 0.4, born: now });
         }
         prop.notes = prop.notes.filter((n) => {
           const age = (now - n.born) / 1000;
@@ -977,7 +1135,7 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
       // Dónde está su cara (para las gafas, el libro y la guitarra de desk/activities.tsx).
       if (isDesk) {
         orbFace.x = (p.cx - S / 2) / dpr;
-        orbFace.y = (p.cy - S / 2) / dpr;
+        orbFace.y = (p.cy - SY / 2) / dpr;
         orbFace.lx = (e.lx * 0.2 * p.R) / dpr;
         orbFace.ly = (-(e.ly * 0.16) * p.R) / dpr;
         orbFace.r = p.R / dpr;
@@ -1001,13 +1159,27 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
       if (rp >= 1) pokeRef.current = -1;
 
       if (gl) {
+        // Quieto: la tinta se simula un rato de golpe (gotas pastel que entran y se enroscan) y se pinta ya formada.
+        if (still && gl.ink && gl.ready()) {
+          const pal = palette.oil ?? OIL_DEFAULT;
+          const calmInk = { dt: 1 / 60, ax: 0, ay: 0, omega: 1.9, spin: 0.5, stir: 0.22, curl: 24, keep: 0.85 };
+          for (let i = 0; i < 220; i++) {
+            if (i % 10 === 0) {
+              const an = i * 0.83, rr = 0.35 + 0.35 * ((i * 0.618) % 1);
+              const c = pal[1 + ((i / 10) % 3)]!;
+              ink(Math.cos(an) * rr, Math.sin(an) * rr, 0.07, -Math.sin(an) * 2.8, Math.cos(an) * 2.8, c, 0.5);
+            }
+            gl.render({ ...p, ink: calmInk });
+          }
+          p.ink = calmInk;
+        }
         gl.render(p);
         // Quieto pero aún compilando (compilación en paralelo): volver a intentarlo en el siguiente fotograma.
         if (still && !gl.ready()) raf = requestAnimationFrame(frame);
       }
       else if (ctx2d) {
         // Sin WebGL 2: un orbe sencillo en 2D.
-        ctx2d.clearRect(0, 0, S, S);
+        ctx2d.clearRect(0, 0, S, SY);
         const g = ctx2d.createRadialGradient(S * 0.42, S * 0.4, S * 0.02, S / 2, S / 2, p.R);
         g.addColorStop(0, '#3a3836');
         g.addColorStop(0.85, '#141312');
@@ -1027,7 +1199,7 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
       window.removeEventListener('pointercancel', onUp);
       gl?.dispose();
     };
-  }, [size, beats, calm, still, room]);
+  }, [size, beats, calm, still, room, roomX]);
 
   return (
     <div
@@ -1050,7 +1222,7 @@ export function Orb({ size = 72, getState, beats = true, onClick, className, tit
       onPointerEnter={() => (hoverRef.current = true)}
       onPointerLeave={() => (hoverRef.current = false)}
     >
-      <canvas ref={ref} style={{ position: 'absolute', left: (-(room - 1) * size) / 2, top: (-(room - 1) * size) / 2, width: size * room, height: size * room, pointerEvents: 'none' }} />
+      <canvas ref={ref} style={{ position: 'absolute', left: (-(roomX - 1) * size) / 2, top: (-(room - 1) * size) / 2, width: size * roomX, height: size * room, pointerEvents: 'none' }} />
     </div>
   );
 }

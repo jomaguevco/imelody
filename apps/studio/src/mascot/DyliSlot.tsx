@@ -68,7 +68,7 @@ export function DyliSlot({ awake: here, size, onEggClick, eggTitle, children, eg
             calm
             beats={false}
             getState={() => ({ mood: phase === 'hatching' ? 'happy' : 'sleep', lean: 0, level: 0, halo: phase === 'hatching' ? 1 : 0.35 })}
-            title={phase === 'egg' ? (singing ? 'Dyli descansa mientras cantas' : eggTitle) : undefined}
+            title={phase === 'egg' ? (singing ? 'Lyra descansa mientras cantas' : eggTitle) : undefined}
             onClick={phase === 'egg' && !singing ? onEggClick : undefined}
           />
         </div>

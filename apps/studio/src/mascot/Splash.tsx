@@ -28,7 +28,7 @@ import { useEffect, useRef, useState } from 'react';
 import { playIntro } from './sounds';
 import { BAR_DELAY, BAR_S, cssBezier } from '../brand/clefTimeline';
 
-const STEPS = ['Afinando el violín', 'Despertando a Dyli', 'Abriendo tus partituras', 'Todo listo'];
+const STEPS = ['Afinando el violín', 'Despertando a Lyra', 'Abriendo tus partituras', 'Todo listo'];
 const LOAD_MS = BAR_S * 1000;
 const BAR_DELAY_MS = BAR_DELAY * 1000;
 /** Segundo del vídeo en que se completa la clave (brota la esfera): ver clefTimeline (BAR_DELAY + BAR_S − 0,2). */
@@ -197,7 +197,7 @@ export function Splash({ onMountApp }: { onMountApp?: () => void }) {
               <span className="fs-ch" key={i}>{ch}</span>
             ))}
           </h1>
-          <p className="fs-lede">Partituras, vídeos e instrumentos en un solo sitio, con Dyli a tu lado.</p>
+          <p className="fs-lede">Partituras, vídeos e instrumentos en un solo sitio, con Lyra a tu lado.</p>
           <div className="fs-foot">
             <div className="fs-bar"><i /><b /></div>
             <div className="fs-step">

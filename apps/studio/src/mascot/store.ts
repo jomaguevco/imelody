@@ -33,7 +33,7 @@ export interface MascotState {
 /* Nuevas (12-nov): «wow» (asombro: ojos de estrella y destellos), «laugh» (risa: rebota y salen «ja»), «shy»
    (vergüenza: se encoge, mira a un lado, colorado), «proud» (orgullo: saca pecho y brilla), «grumpy» (enfado gracioso:
    se infla y echa humo) y «party» (fiesta: confeti de colores y tres saltos). */
-export type MascotReaction = 'celebrate' | 'surprise' | 'question' | 'sad' | 'love' | 'dizzy' | 'excited' | 'laugh' | 'angry' | 'cry';
+export type MascotReaction = 'celebrate' | 'surprise' | 'question' | 'sad' | 'love' | 'dizzy' | 'excited' | 'laugh' | 'angry' | 'cry' | 'annoyed' | 'fear' | 'bored' | 'curious';
 
 export interface MascotStatus {
   /** Lo que dice en su bocadillo. */
@@ -157,21 +157,22 @@ class MascotStore {
     this.asleep = false;
     this.reaction = { kind, at: performance.now() };
     if (withSound) {
-      const s: Partial<Record<MascotReaction, ChirpKind>> = { celebrate: 'tuned', surprise: 'pip', question: 'flat', sad: 'sleep', love: 'happy', dizzy: 'sharp', excited: 'pip', laugh: 'happy', angry: 'sharp', cry: 'sleep' };
+      const s: Partial<Record<MascotReaction, ChirpKind>> = { celebrate: 'tuned', surprise: 'pip', question: 'flat', sad: 'sleep', love: 'happy', dizzy: 'sharp', excited: 'pip', laugh: 'happy', angry: 'sharp', cry: 'sleep', annoyed: 'flat', fear: 'sharp', bored: 'sleep', curious: 'pip' };
       if (s[kind]) this.sound(s[kind]!);
     }
   }
 
   private pokes: number[] = [];
   /**
-   * Le tocas (clic): reacciona según cuántas veces seguidas (como hacía el pollito, y el orbe lo había perdido: tocarle
-   * ya no sonaba). 1 sorpresa · 2 cariño · 3 risa · 4 o más se marea · si dormía, despertarle le enfada (de broma).
+   * Le tocas (clic): es un asistente, así que solo atiende (19-nov: «no tiene sentido que con varios clics salgan ojos
+   * de corazón»): 1 clic «¿sí?», varios seguidos «¿qué necesitas?» (curiosidad). Sin cariño, risa, mareo ni enfado.
    */
   poke(asleep = false): void {
     const now = performance.now();
     this.pokes = [...this.pokes.filter((t) => now - t < 2500), now];
     const n = this.pokes.length;
-    this.react(asleep && n === 1 ? 'angry' : n >= 4 ? 'dizzy' : n === 3 ? 'laugh' : n === 2 ? 'love' : 'surprise');
+    void asleep;
+    this.react(n === 1 ? 'surprise' : 'curious');
   }
 
   cheer(text?: string, kind: ChirpKind = 'happy'): void {

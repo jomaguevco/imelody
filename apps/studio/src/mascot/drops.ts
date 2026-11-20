@@ -24,6 +24,8 @@ export const dropsState = {
   /** Lo que pinta el orbe en cada fotograma (18-nov: los iconos van montados en su gota): desplazamiento del icono
    *  respecto a su sitio (px CSS, y abajo), escala, giro (grados) y opacidad. Lo escribe Orb.tsx, lo lee el menú. */
   live: [] as { dx: number; dy: number; s: number; rot: number; o: number }[],
+  /** Desplazamiento (px) para que los botones sigan a las gotas fijas en la pantalla. */
+  shift: { x: 0, y: 0 },
 };
 
 export function setDrops(list: Drop[], open: boolean, hover = -1, active: number[] = []): void {

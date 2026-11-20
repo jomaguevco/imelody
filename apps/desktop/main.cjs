@@ -24,6 +24,7 @@ app.on('before-quit', () => {
   quitting = true;
 });
 const { registerAssistant } = require('./assistant.cjs');
+const { registerLyraBridge } = require('./lyraBridge.cjs');
 const { registerPhoneMic } = require('./phonemic.cjs');
 
 let mainWin = null;
@@ -241,12 +242,7 @@ function createWindow() {
   // icono de la bandeja → Salir). La ventana sí se cierra (no gasta memoria ni gráfica escondida).
   win.on('close', () => {
     dbgLog('close (saliendo=' + quitting + ')');
-    if (quitting) return;
-    const had = !!buddyWindow();
-    openBuddy();
-    const w = buddyWindow();
-    const tell = () => w && !w.isDestroyed() && w.webContents.send('buddy:hotkey', 'background');
-    if (w) had ? tell() : w.webContents.once('did-finish-load', () => setTimeout(tell, 1500));
+    // 19-nov: ya no queda nadie en el escritorio (ese es Cosmo, otro programa): cerrar la ventana cierra iMelody.
   });
   // ¿La app está delante? Dyli viaja entre la barra de arriba de la app y la barra de tareas (buddy.cjs).
   win.on('focus', () => setAppFront(true));
@@ -286,10 +282,11 @@ app.whenReady().then(() => {
   registerScores();
   registerMedia();
   registerAssistant();
+  // Cosmo (el asistente del escritorio, otro programa) puede pedirle cosas a Lyra
+  registerLyraBridge(() => mainWin);
   registerPhoneMic();
   createWindow();
-  // 18-nov: Dyli siempre está (capa del escritorio); con la app delante se va a su barra de arriba.
-  setTimeout(() => openBuddy(), 2500);
+  // (19-nov: sin capa del escritorio: Lyra vive en la barra de arriba de la app)
   // Dyli puede abrir iMelody (o traerla delante) y llevarte a una sección.
   registerBuddy({
     mainWindow: () => mainWin,
@@ -321,7 +318,5 @@ app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
     return;
   }
-  openBuddy();
-  const w = buddyWindow();
-  if (w) w.webContents.once('did-finish-load', () => setTimeout(() => !w.isDestroyed() && w.webContents.send('buddy:hotkey', 'background'), 1500));
+  if (process.platform !== 'darwin') app.quit();
 });

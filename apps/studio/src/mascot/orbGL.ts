@@ -23,6 +23,8 @@ export interface OrbPalette {
 export interface OrbParams {
   /** Lienzo (px de dispositivo), centro (px, origen arriba a la izquierda) y radio (px). */
   size: number;
+  /** Alto del lienzo si no es cuadrado (en el escritorio es ancho). */
+  sizeY?: number;
   cx: number;
   cy: number;
   R: number;
@@ -75,6 +77,8 @@ export interface OrbParams {
   trailN?: number;
   /** Borde de arriba de la barra de tareas (px del lienzo desde arriba; sin él, nada): por debajo no se pinta nada. */
   floorY?: number;
+  /** Alas de su propio líquido para volar por el medio del escritorio: cuánto han salido 0-1 y el aleteo (rad). */
+  wings?: { amt: number; flap: number };
 }
 
 export interface OrbFluid {
@@ -155,7 +159,7 @@ const FS = `#version 300 es
 precision highp float;
 out vec4 outColor;
 uniform vec2 uCenter;
-uniform float uSize;
+uniform vec2 uSize;
 uniform float uR;
 uniform float uTime;
 uniform vec2 uScale;
@@ -199,6 +203,7 @@ uniform sampler2D uDye;  // tinta (inkSim)
 uniform float uInk;      // 1 = hay tinta
 uniform vec3 uTrail[16]; // estela del cuerpo: x, y, radio
 uniform int uTrailN;
+uniform vec2 uWing;    // alas: cuánto, aleteo
 uniform float uFloorY;   // barra de tareas: bloque sólido (px del lienzo desde arriba; <0 = no hay)
 
 float sdPill(vec2 p, vec2 b) { // rectángulo de esquinas redondas (radio = media anchura): píldora
@@ -271,6 +276,22 @@ float slimeF(vec2 p) {
     float fs = length(p - ba * h) - rad;
     f = smin2(f, smin2(fs, fa, 0.12), 0.32 * amt + 0.02);
   }
+  // Alas de líquido: dos membranas que nacen de los hombros y aletean (para cruzar el escritorio por el aire)
+  if (uWing.x > 0.01) {
+    for (int k = 0; k < 2; k++) {
+      float sd = k == 0 ? -1.0 : 1.0;
+      float a = 0.35 + 0.55 * sin(uWing.y);
+      vec2 sh = vec2(sd * 0.72, 0.18);
+      vec2 dir = vec2(sd * cos(a), sin(a));
+      vec2 q = p - sh - dir * 0.55 * uWing.x;
+      vec2 qq = vec2(dot(q, dir), dot(q, vec2(-dir.y, dir.x)));
+      // gota alargada: ancha en el medio, fina en la punta
+      float wl = 0.62 * uWing.x, wt = 0.2 * uWing.x * (1.0 - 0.35 * clamp(qq.x / max(0.01, wl), -1.0, 1.0));
+      float wd = length(qq / vec2(wl, max(0.02, wt))) - 1.0;
+      wd *= min(wl, wt);
+      f = smin2(f, wd, 0.14);
+    }
+  }
   gBodyF = f;
   // Gotas (las del menú y los trozos de su cuerpo que salpican): se comportan como líquido. Se estiran en la
   // dirección en que vuelan, se aplastan en charquitos al tocar la barra, tiemblan al chocar, se funden entre sí al
@@ -287,14 +308,14 @@ float slimeF(vec2 p) {
     float sp = length(V.xy);
     if (sp > 0.05) {
       vec2 u = V.xy / sp, w = vec2(-u.y, u.x);
-      float stv = 1.0 + min(0.35, sp * 0.04);
+      float stv = 1.0 + min(0.12, sp * 0.02); // en el aire casi redondas (tensión superficial)
       dv = u * (dot(dv, u) / stv) + w * (dot(dv, w) * sqrt(stv));
     }
     // charquito: más ancho y más bajo, apoyado por abajo
     dv.x /= 1.0 + 0.45 * V.z;
     dv.y = (dv.y + D.z * 0.3 * V.z) / (1.0 - 0.3 * V.z);
     float an = atan(dv.y, dv.x);
-    float wob = 0.05 * sin(3.0 * an + uTime * 2.3 + float(i) * 1.7) * D.w + V.w * 0.1 * sin(2.0 * an + uTime * 19.0 + float(i));
+    float wob = 0.02 * sin(3.0 * an + uTime * 1.2 + float(i) * 1.7) * D.w + V.w * 0.08 * sin(2.0 * an + uTime * 9.0 + float(i));
     float fd = length(dv) - D.z * (1.0 + wob);
     float st = uDropS[i].x;
     if (st > 0.01) {
@@ -363,14 +384,14 @@ float propsF(vec2 p) {
   // Guitarra: a su lado, unida por un brazo de líquido que rasguea.
   float tA = uProp.z;
   if (tA > 0.01) {
-    vec2 o = vec2(0.95, -0.2);
-    vec2 q = rot2(p - o, 0.55 + 0.06 * sin(uProp2.y)) / max(0.05, tA);
+    vec2 o = vec2(1.08, -0.18);
+    vec2 q = rot2(p - o, 0.55 + 0.06 * sin(uProp2.y)) / max(0.05, tA * 1.3);
     float gb = min(length(q - vec2(0.0, -0.12)) - 0.24, length(q - vec2(0.0, 0.16)) - 0.18);
     gb = smin2(gb, sdCap(q, vec2(0.0, 0.2), vec2(0.0, 0.85), 0.045), 0.04);
     gb = min(gb, sdRBox(q - vec2(0.0, 0.92), vec2(0.07, 0.09), 0.03));
     // brazo grueso que sale de su cuerpo (unión suave): la guitarra es una parte más de él
     float arm = sdCap(p, vec2(0.45, -0.05), o + rot2(vec2(0.0, -0.05), -0.55) * tA + vec2(-0.08, 0.06 * sin(uProp2.y * 2.0)) * tA, 0.1 * tA);
-    gGuit = smin2(gb * tA, arm, 0.08);
+    gGuit = smin2(gb * tA * 1.3, arm, 0.08);
     d = min(d, gGuit);
   }
   // Notas: gotitas con forma de corchea que suben y se evaporan.
@@ -457,7 +478,7 @@ vec3 tinted(vec3 c) { return mix(c, uTint.rgb * (0.55 + 0.45 * dot(c, vec3(0.333
 
 void main() {
   // La barra de tareas es un bloque sólido: nada de Dyli (cuerpo, brillo, salpicaduras, saltos) se pinta por debajo.
-  float fyTop = uSize - gl_FragCoord.y;
+  float fyTop = uSize.y - gl_FragCoord.y;
   if (uFloorY >= 0.0 && fyTop > uFloorY + 0.5) { outColor = vec4(0.0); return; }
   vec2 p = (gl_FragCoord.xy - uCenter) / uR;
   p /= uScale;
@@ -499,7 +520,7 @@ void main() {
   float h = exp(-pow((dH - 1.0) / (0.2 + 0.2 * glow), 2.0)) * (0.22 + 0.6 * glow) * halo * bright;
   h *= smoothstep(1.38, 1.12, dH);
   // Nunca tocar el borde del lienzo (al saltar, el halo se cortaba en recto).
-  vec2 eg = min(gl_FragCoord.xy, vec2(uSize) - gl_FragCoord.xy) / uSize;
+  vec2 eg = min(gl_FragCoord.xy, uSize - gl_FragCoord.xy) / min(uSize.x, uSize.y);
   float edgeFade = smoothstep(0.0, 0.1, min(eg.x, eg.y));
   h *= edgeFade;
   float head = t * 3.4;
@@ -526,6 +547,8 @@ void main() {
     // lleva un velo lavanda muy suave.
     vec3 c = mix(uBody, tinted(uBody), 0.5) * (0.55 + 0.9 * wrap);
     c = mix(c, uOil[0] * 0.32, 0.22);
+    // 19-nov: «ese color negro no me gustaba»: cristal ahumado gris lavanda en vez de casi negro
+    c = mix(c, vec3(0.44, 0.43, 0.5) * (0.6 + 0.6 * wrap), 0.3);
     float core = exp(-dot(p, p) / 0.42);
     c += iri * core * (0.07 + 0.18 * uWave.x + 0.3 * glow) * bright;
     if (uInk > 0.5) {
@@ -715,7 +738,7 @@ void main() {
           vec3 gc = mix(uBody, tinted(uBody), 0.5) * (0.55 + 0.9 * wrapP);
           gc += iri * pow(1.0 - nP.z, 2.4) * 0.95 + vec3(specP) * 0.9;
           // boca y cuerdas, como luz dentro del cristal
-          vec2 gq = rot2(p - vec2(0.95, -0.2), 0.55 + 0.06 * sin(uProp2.y)) / max(0.05, uProp.z);
+          vec2 gq = rot2(p - vec2(1.08, -0.18), 0.55 + 0.06 * sin(uProp2.y)) / max(0.05, uProp.z * 1.3);
           float hole = abs(length(gq - vec2(0.0, 0.16)) - 0.07);
           gc += iri * smoothstep(0.02, 0.0, hole) * 0.8;
           float strings = smoothstep(0.012, 0.0, abs(fract(gq.x * 22.0 + 0.5) - 0.5) / 22.0) * step(abs(gq.x), 0.035) * step(-0.05, gq.y) * step(gq.y, 0.85);
@@ -808,7 +831,7 @@ export function createOrbGL(canvas: HTMLCanvasElement, blocking = false, opts: {
   return {
     center: U('uCenter'), size: U('uSize'), R: U('uR'), time: U('uTime'), scale: U('uScale'), wave: U('uWave'), shift: U('uShift'),
     barsAmt: U('uBarsAmt'), bars: U('uBars'), think: U('uThink'), tint: U('uTint'), fx: U('uFx'), ripJit: U('uRipJit'),
-    body: U('uBody'), rimA: U('uRimA'), rimB: U('uRimB'), line: U('uLine'), eyeA: U('uEyeA'), eyeB: U('uEyeB'), eyeC: U('uEyeC'), eyeD: U('uEyeD'), flow: U('uFlow'), flow2: U('uFlow2'), fc1: U('uFC1'), fc2: U('uFC2'), wob: U('uWob'), vel: U('uVel'), anchor: U('uAnchor'), ring: U('uRing'), drop: U('uDrop'), dropS: U('uDropS'), dropV: U('uDropV'), prop: U('uProp'), prop2: U('uProp2'), note: U('uNote'), dropN: U('uDropN'), partA: U('uPartA'), partB: U('uPartB'), liq: U('uLiq'), aud: U('uAud'), oil: U('uOil'), dye: U('uDye'), inkOn: U('uInk'), trail: U('uTrail'), trailN: U('uTrailN'), floorY: U('uFloorY'),
+    body: U('uBody'), rimA: U('uRimA'), rimB: U('uRimB'), line: U('uLine'), eyeA: U('uEyeA'), eyeB: U('uEyeB'), eyeC: U('uEyeC'), eyeD: U('uEyeD'), flow: U('uFlow'), flow2: U('uFlow2'), fc1: U('uFC1'), fc2: U('uFC2'), wob: U('uWob'), vel: U('uVel'), anchor: U('uAnchor'), ring: U('uRing'), drop: U('uDrop'), dropS: U('uDropS'), dropV: U('uDropV'), prop: U('uProp'), prop2: U('uProp2'), note: U('uNote'), dropN: U('uDropN'), partA: U('uPartA'), partB: U('uPartB'), liq: U('uLiq'), aud: U('uAud'), wing: U('uWing'), oil: U('uOil'), dye: U('uDye'), inkOn: U('uInk'), trail: U('uTrail'), trailN: U('uTrailN'), floorY: U('uFloorY'),
   };
   }
   const bars = new Float32Array(7);
@@ -837,6 +860,7 @@ export function createOrbGL(canvas: HTMLCanvasElement, blocking = false, opts: {
         g.uniform1i(u.dye, 0);
       }
       g.uniform1f(u.floorY, p.floorY ?? -1);
+      g.uniform2f(u.wing, p.wings?.amt ?? 0, p.wings?.flap ?? 0);
       const pr = p.props;
       g.uniform4f(u.prop, pr?.glasses ?? 0, pr?.book ?? 0, pr?.guitar ?? 0, pr && pr.notes.length ? 1 : 0);
       const eo = p.eyes ?? EYES_REST;
@@ -846,9 +870,10 @@ export function createOrbGL(canvas: HTMLCanvasElement, blocking = false, opts: {
       g.uniform4fv(u.note, noteBuf);
       g.uniform1i(u.trailN, p.trail ? Math.min(16, p.trailN ?? 0) : 0);
       if (p.trail && p.trailN) g.uniform3fv(u.trail, p.trail);
-      g.viewport(0, 0, p.size, p.size);
-      g.uniform2f(u.center, p.cx, p.size - p.cy);
-      g.uniform1f(u.size, p.size);
+      const sy = p.sizeY ?? p.size;
+      g.viewport(0, 0, p.size, sy);
+      g.uniform2f(u.center, p.cx, sy - p.cy);
+      g.uniform2f(u.size, p.size, sy);
       g.uniform1f(u.R, p.R);
       g.uniform1f(u.time, p.time);
       g.uniform2f(u.scale, p.sx, p.sy);

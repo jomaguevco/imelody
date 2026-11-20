@@ -6,7 +6,7 @@
  * Un solo lienzo WebGL compartido para todos los retratos (crear un contexto por imagen agotaba el límite del
  * navegador). Se pinta al doble y se reduce a la mitad por pasos: bordes suaves.
  */
-import { EYES_REST, createOrbGL, restingOrb, type OrbGL, type OrbParams } from './orbGL';
+import { EYES_REST, OIL_DEFAULT, createOrbGL, restingOrb, type OrbGL, type OrbParams } from './orbGL';
 import { SKIN_PALETTE, getDyliSkin } from './skin';
 
 export type DyliPose = 'calm' | 'happy' | 'laugh' | 'sad' | 'cry' | 'wow';
@@ -17,9 +17,31 @@ function engine(): { canvas: HTMLCanvasElement; gl: OrbGL } | null {
   if (shared !== undefined) return shared;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 64;
-  const gl = createOrbGL(canvas, true);
+  // con su tinta pastel en agua (19-nov: «en el karaoke tiene que verse como en el escritorio»)
+  const gl = createOrbGL(canvas, true, { ink: true });
   shared = gl ? { canvas, gl } : null;
   return shared;
+}
+
+/** Fuerzas tranquilas de la tinta (como el Dyli del escritorio en reposo). */
+// el óleo gira como una galaxia (igual que en el escritorio)
+const INK_CALM = { ax: 0, ay: 0, omega: 1.9, spin: 0.5, stir: 0.22, curl: 24, keep: 0.85 };
+let inkWarm = false;
+/** La tinta se simula un rato antes del primer retrato: entra por el borde en gotas pastel y se enrosca. */
+function warmInk(e: { canvas: HTMLCanvasElement; gl: OrbGL }, base: OrbParams): void {
+  const ink = e.gl.ink;
+  if (inkWarm || !ink) return;
+  inkWarm = true;
+  if (!ink.ready(null)) return;
+  const pal = base.palette.oil ?? OIL_DEFAULT;
+  for (let i = 0; i < 220; i++) {
+    if (i % 10 === 0) {
+      const an = i * 0.83, rr = 0.35 + 0.35 * ((i * 0.618) % 1);
+      const c = pal[1 + ((i / 10) % 3)]!;
+      ink.splat({ x: Math.cos(an) * rr, y: Math.sin(an) * rr, r: 0.07, vx: -Math.sin(an) * 2.8, vy: Math.cos(an) * 2.8, color: [c[0]! * 0.5, c[1]! * 0.5, c[2]! * 0.5] });
+    }
+    e.gl.render({ ...base, ink: { dt: 1 / 60, ...INK_CALM } });
+  }
 }
 
 /** Cada pose: las mismas luces que usa el orbe en esa emoción. */
@@ -61,7 +83,9 @@ export function dyliPicture(size: number, pose: DyliPose = 'calm', extra?: Parti
   }
   e.canvas.width = e.canvas.height = W;
   // Algo más grande que en vivo (las estampas no necesitan tanto halo).
-  e.gl.render({ ...restingOrb(W, SKIN_PALETTE[getDyliSkin()]), R: W * 0.36, waveSpeed: 1, ...poseParams(pose), ...(extra ?? {}) });
+  const base: OrbParams = { ...restingOrb(W, SKIN_PALETTE[getDyliSkin()]), R: W * 0.36, waveSpeed: 1, ...poseParams(pose), ...(extra ?? {}) };
+  warmInk(e, base);
+  e.gl.render({ ...base, ink: e.gl.ink ? { dt: 1 / 60, ...INK_CALM } : undefined });
   // Copiar en el mismo instante (el lienzo WebGL se borra después de mostrarse) y reducir a la mitad por pasos.
   let src: HTMLCanvasElement = e.canvas;
   while (W / 2 >= size) {

@@ -22,6 +22,7 @@ const RECORD_HOTKEY = 'CommandOrControl+Alt+R';
 /** Atajo global: hablarle a Dyli. */
 const TALK_HOTKEY = 'CommandOrControl+Alt+D';
 let win = null;
+const NO_DESK_LAYER = true;
 /** Cuándo se cerró por última vez la ventana de Dyli. */
 let closedAt = 0;
 let tray = null;
@@ -85,6 +86,9 @@ function layerBounds() {
   return layerDisplay().bounds;
 }
 function openBuddy() {
+  // 19-nov: Lyra (antes Dyli) vive SOLO dentro de iMelody; el escritorio es de Cosmo (otro programa). Esta capa ya no
+  // se abre nunca, la pida quien la pida.
+  if (NO_DESK_LAYER) return;
   if (win && !win.isDestroyed()) {
     win.showInactive();
     return;

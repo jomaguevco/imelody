@@ -585,12 +585,9 @@ export function LegacyChickMascot({
         a.pokes = [...a.pokes.filter((t) => now - t < 2500), now];
         // Cosquillas: al tercer toque se ríe; al cuarto, se marea.
         // Si estaba dormido, despertarlo le enfada (un poco, de broma).
-        if (a.sleep > 0.6 && a.pokes.length === 1) mascot.react('angry');
-        else if (a.pokes.length >= 4) mascot.react('dizzy');
-        else if (a.pokes.length === 3) mascot.react('laugh');
-        else if (a.pokes.length >= 2) mascot.react('love');
-        else mascot.react('surprise');
-        if (!(a.sleep > 0.6 && a.pokes.length === 1)) a.surprise = 1;
+        // (19-nov: es un asistente: a los clics solo atiende; nada de corazones, risa ni mareo)
+        mascot.react(a.pokes.length === 1 ? 'surprise' : 'curious');
+        a.surprise = 1;
         a.sqv += 5; // al tocarlo, se aplasta como un squishy…
         a.crestRv += 7 * (Math.random() < 0.5 ? -1 : 1);
         if (a.jump === 0) a.jv = 1.6; // …y rebota

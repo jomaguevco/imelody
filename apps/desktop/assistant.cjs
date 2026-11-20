@@ -337,7 +337,7 @@ function registerAssistant() {
     if (!k.eleven) throw new Error('Falta la clave de ElevenLabs.');
     const r = await eleven('/v1/text-to-voice', {
       method: 'POST',
-      body: JSON.stringify({ voice_name: 'Dyli (iMelody)', voice_description: VOICE_DESCRIPTION, generated_voice_id: String(generatedId) }),
+      body: JSON.stringify({ voice_name: 'Lyra (iMelody)', voice_description: VOICE_DESCRIPTION, generated_voice_id: String(generatedId) }),
     }, k.eleven);
     const data = await r.json();
     if (!data.voice_id) throw new Error('ElevenLabs no devolvió la voz.');
