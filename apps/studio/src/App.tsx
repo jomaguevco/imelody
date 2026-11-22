@@ -9,6 +9,7 @@ import { SheetPanel } from './components/SheetPanel';
 import { VideoPanel } from './components/VideoPanel';
 import { ExplorePanel } from './components/ExplorePanel';
 import { TabsPanel } from './components/TabsPanel';
+import { DownloadPanel } from './components/DownloadPanel';
 import { Icon } from './icons';
 import { DesktopBuddy } from './mascot/DesktopBuddy';
 import { Splash } from './mascot/Splash';
@@ -31,7 +32,7 @@ const TONICS: { label: string; note: Note }[] = [
   'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'Db', 'Ab', 'Eb', 'Bb', 'F',
 ].map((s) => ({ label: s, note: parseNote(s)! }));
 
-type Tab = 'works' | 'tuner' | 'listen' | 'explore' | 'sheets' | 'tabs' | 'videos' | 'scales' | 'instruments' | 'circle' | 'progressions' | 'melody' | 'midi' | 'score' | 'song';
+type Tab = 'works' | 'tuner' | 'listen' | 'explore' | 'sheets' | 'tabs' | 'downloads' | 'videos' | 'scales' | 'instruments' | 'circle' | 'progressions' | 'melody' | 'midi' | 'score' | 'song';
 
 /* 18-nov: el menú se organiza por el instrumento que TOCAS (elegido arriba del menú). Primero lo tuyo (tus obras, ya
    abiertas en la vista de tu instrumento, y lo que necesitas para tocar), luego la biblioteca de donde salen las
@@ -49,6 +50,8 @@ function tabGroups(inst: MyInstrument): { title: string; tabs: { id: Tab; label:
     { id: 'explore', label: 'Canciones con acordes' },
   ];
   if (info.tuning && inst !== 'violin') library.push({ id: 'tabs', label: 'Tablaturas' });
+  // Partituras, tablaturas y letras con acordes de internet o de un archivo (para cualquier instrumento).
+  library.push({ id: 'downloads', label: 'Descargar' });
   return [
     { title: info.label, tabs: play },
     { title: 'Biblioteca', tabs: library },
@@ -455,6 +458,19 @@ export function App() {
             if (to === 'explore' && songId) setExploreRequest({ id: songId, returnTo: chain ?? null });
             setTab(to);
           }}
+        />
+      )}
+      {tab === 'downloads' && (
+        <DownloadPanel
+          onOpenScore={(id) => {
+            setSheetRequest((r) => ({ id, n: (r?.n ?? 0) + 1 }));
+            setTab('sheets');
+          }}
+          onOpenSong={(id) => {
+            setExploreRequest({ id, returnTo: null });
+            setTab('explore');
+          }}
+          onOpenTabs={() => setTab('tabs')}
         />
       )}
       {tab === 'tuner' && <TunerPanel active />}

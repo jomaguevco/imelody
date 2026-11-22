@@ -121,6 +121,17 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
       return () => ipcRenderer.removeListener('scores:changed', listener);
     },
   },
+  // Descargar partituras, tablaturas y letras con acordes (downloads.cjs)
+  downloads: {
+    searchScores: (query, page) => ipcRenderer.invoke('dl:search-scores', query, page),
+    getScore: (item) => ipcRenderer.invoke('dl:get-score', item),
+    fetchUrl: (url) => ipcRenderer.invoke('dl:fetch-url', url),
+    pickFile: () => ipcRenderer.invoke('dl:pick-file'),
+    lyrics: (query) => ipcRenderer.invoke('dl:lyrics', query),
+    openSearch: (site, query) => ipcRenderer.invoke('dl:open-search', site, query),
+    openInbox: () => ipcRenderer.invoke('dl:open-inbox'),
+    saveText: (name, text, ext) => ipcRenderer.invoke('dl:save-text', name, text, ext),
+  },
   // Vídeos y audios
   media: {
     list: () => ipcRenderer.invoke('media:list'),

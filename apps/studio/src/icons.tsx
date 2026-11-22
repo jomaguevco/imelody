@@ -33,6 +33,13 @@ const P: Record<string, ReactElement> = {
       <circle cx="15" cy="15" r="1.6" />
     </>
   ),
+  // Descargar: flecha hacia abajo sobre una bandeja.
+  downloads: (
+    <>
+      <path d="M12 4v11M7.5 10.5L12 15l4.5-4.5" />
+      <path d="M4.5 15.5v2.5c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2v-2.5" />
+    </>
+  ),
   // Vídeos: pantalla con el triángulo de reproducir.
   videos: (
     <>

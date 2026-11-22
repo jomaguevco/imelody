@@ -5,6 +5,7 @@ const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { registerScores } = require('./scores.cjs');
+const { registerDownloads } = require('./downloads.cjs');
 const { registerMedia } = require('./media.cjs');
 const { registerBuddy, openBuddy, buddyWindow, setAppFront, buddyClosedAt } = require('./buddy.cjs');
 /** Cuándo se cerró la ventana de iMelody (para saber qué fue lo último en cerrarse). */
@@ -280,6 +281,7 @@ app.whenReady().then(() => {
 
   registerIpc();
   registerScores();
+  registerDownloads();
   registerMedia();
   registerAssistant();
   // Cosmo (el asistente del escritorio, otro programa) puede pedirle cosas a Lyra

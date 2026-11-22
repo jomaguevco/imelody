@@ -14,6 +14,8 @@ import {
   barChordSegments,
   simplifyChord,
   transposeSymbol,
+  chordSheetToChordPro,
+  chordSheetToText,
   chord as makeChord,
   chordSymbol,
   chroma,
@@ -43,6 +45,7 @@ import { SongParts } from './SongParts';
 import { SectionCardFlat } from './SectionCard';
 import { VideoInstruments } from './VideoInstruments';
 import { LyricsChords, useLyrics } from './LyricsChords';
+import { ChordSheetView } from './ChordSheetView';
 import { useVideoSong } from '../useVideoSong';
 import { SmoothFill } from './SmoothBar';
 
@@ -675,6 +678,9 @@ export function ExplorePanel({
       ...(existing?.analysis !== undefined ? { analysis: existing.analysis } : {}),
       origin: existing?.origin ?? 'user',
       sourceId: existing?.sourceId,
+      // Editar los acordes no borra la letra descargada.
+      sheet: existing?.sheet,
+      downloadedFrom: existing?.downloadedFrom,
       edited: true,
       created: existing?.created ?? new Date().toISOString(),
     };
@@ -715,9 +721,24 @@ export function ExplorePanel({
   const isWork = !!entry && categoryOf(entry) === 'works';
   /** Partitura de una sola línea: no hay acordes que tocar, solo sus notas. */
   const melodicScore = entry?.origin === 'score' && !!(entry.song as ScoreSong | null)?.melodic;
+  /** Letra con acordes descargada (de «Descargar»). */
+  const sheet = entry && entry.origin === 'user' ? (entry.song as UserSong).sheet ?? null : null;
+  const exportSheet = async (ext: 'cho' | 'txt') => {
+    const dl = desktop()?.downloads;
+    if (!sheet || !entry || !dl) return;
+    const song = entry.song as UserSong;
+    const named = { ...sheet, title: song.title, artist: song.artist };
+    const shift = semis ? (x: string) => transposeSymbol(x, semis) : undefined;
+    try {
+      const file = await dl.saveText(`${song.title} - ${song.artist}`, ext === 'cho' ? chordSheetToChordPro(named, shift) : chordSheetToText(named, shift), ext);
+      if (file) setNotice(`Guardado en ${file}`);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e));
+    }
+  };
   const songTabs: { id: SongTab; label: string; hint: string }[] = [
     ...(!melodicScore ? [{ id: 'chords' as const, label: 'Acordes', hint: 'diagramas y partes' }] : []),
-    ...(!isWork && entry?.origin !== 'score' ? [{ id: 'lyrics' as const, label: 'Letra y acordes', hint: videoId ? 'sincronizada' : 'desde tus vídeos' }] : []),
+    ...(!isWork && entry?.origin !== 'score' ? [{ id: 'lyrics' as const, label: 'Letra y acordes', hint: videoId ? 'sincronizada' : sheet ? 'descargada' : 'desde tus vídeos' }] : []),
     { id: 'parts', label: 'Partituras y tablaturas', hint: videoId ? 'cada instrumento' : 'bajo, guitarra, piano…' },
     ...(melodyNotes.length ? [{ id: 'melody' as const, label: 'Melodía', hint: 'nota a nota' }] : []),
   ];
@@ -1086,7 +1107,22 @@ export function ExplorePanel({
           )}
 
           {shownTab === 'lyrics' && (
-            videoId && vs.status === 'ready' && vs.analysis ? (
+            sheet ? (
+              <div className="explore-lyrics">
+                <div className="row" style={{ marginBottom: 8 }}>
+                  <span className="muted" style={{ fontSize: 13 }}>
+                    {(entry.song as UserSong).downloadedFrom ? `Descargada de ${(entry.song as UserSong).downloadedFrom}. ` : ''}Los acordes siguen el tono elegido arriba.
+                  </span>
+                  {desktop()?.downloads && (
+                    <>
+                      <button className="btn ghost small" style={{ marginLeft: 'auto' }} onClick={() => void exportSheet('cho')}>Guardar .cho</button>
+                      <button className="btn ghost small" onClick={() => void exportSheet('txt')}>Guardar .txt</button>
+                    </>
+                  )}
+                </div>
+                <ChordSheetView sheet={sheet} shapeOf={semis ? (x) => transposeSymbol(x, semis) : undefined} />
+              </div>
+            ) : videoId && vs.status === 'ready' && vs.analysis ? (
               <div className="explore-lyrics">
                 <p className="muted" style={{ margin: '0 0 8px', fontSize: 13 }}>
                   La misma letra que en «Letra y acordes» del vídeo, con cada acorde encima de la sílaba en la que cambia. Pulsa ▶ arriba

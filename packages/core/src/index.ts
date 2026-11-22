@@ -69,3 +69,4 @@ export * from './analysis/karaokeVoice.js';
 export * from './analysis/voiceCoach.js';
 export * from './analysis/ownVoice.js';
 export * from './analysis/voiceProfile.js';
+export * from './songs/chordSheet.js';

@@ -14,6 +14,7 @@ interface DesktopBridge {
   saveRecording(bytes: Uint8Array, name: string): Promise<{ ok: boolean; path?: string; message?: string }>;
   scores?: ScoresBridge;
   media?: MediaBridge;
+  downloads?: DownloadsBridge;
   /** Dyli en el escritorio (ventana aparte, siempre encima). */
   buddy?: {
     toggle(): Promise<boolean>;
@@ -45,7 +46,7 @@ export interface ScoreMeta {
   id: string;
   title: string;
   source: string;
-  kind: 'pdf' | 'image' | 'musicxml';
+  kind: 'pdf' | 'image' | 'musicxml' | 'midi';
   status: 'pending' | 'converting' | 'ready' | 'failed';
   progress: string;
   pages: number;
@@ -68,6 +69,57 @@ interface ScoresBridge {
   reveal(id?: string): Promise<boolean>;
   openOriginal(id: string): Promise<boolean>;
   onChanged(fn: (meta: ScoreMeta) => void): () => void;
+}
+
+/** Una obra encontrada en Mutopia o en el corpus de music21. */
+export interface ScoreResult {
+  source: 'mutopia' | 'corpus';
+  title: string;
+  composer: string;
+  opus?: string;
+  instrument?: string;
+  style?: string;
+  license: string;
+  page?: string | null;
+  preview?: string | null;
+  /** Corpus: dónde está la obra. */
+  path?: string;
+  number?: string | null;
+  formats: { format: 'pdf' | 'midi' | 'musicxml'; url?: string }[];
+}
+
+/** Una pista de un archivo de Guitar Pro: cada nota con su cuerda (0 = la más grave) y traste. */
+export interface GpTrack {
+  name: string;
+  /** MIDI de cada cuerda al aire, de la más grave a la más aguda. */
+  tuning: number[];
+  capo: number;
+  beats: number;
+  /** [inicio (negras), duración, cuerda, traste]. */
+  notes: [number, number, number, number][];
+}
+
+/** Lo que había en un enlace o archivo. */
+export type FetchedItem =
+  | { kind: 'score'; meta: ScoreMeta }
+  | { kind: 'gp'; title: string; gp: { title: string; artist: string; tempo: number; tracks: GpTrack[] } }
+  | { kind: 'text'; title: string; text: string; ext?: string }
+  | { kind: 'page'; title: string; text: string; links: { url: string; label: string; ext: string }[] };
+
+export type BrowserSearchSite = 'imslp' | 'musescore' | 'cpdl' | 'songsterr' | 'ultimateguitar' | 'cifraclub' | 'lacuerda';
+
+interface DownloadsBridge {
+  searchScores(query: string, page?: number): Promise<{ results: ScoreResult[]; more: boolean; errors: string[] }>;
+  /** Descarga una obra (en el formato elegido) a la biblioteca de partituras, que la convierte sola. */
+  getScore(item: ScoreResult & { format: 'pdf' | 'midi' | 'musicxml'; url?: string }): Promise<ScoreMeta>;
+  fetchUrl(url: string): Promise<FetchedItem>;
+  pickFile(): Promise<FetchedItem | null>;
+  /** Letra en LRCLIB (sin acordes), o null. */
+  lyrics(query: { artist: string; track: string }): Promise<{ title: string; artist: string; album?: string; text: string } | null>;
+  openSearch(site: BrowserSearchSite, query: string): Promise<boolean>;
+  openInbox(): Promise<boolean>;
+  /** Guarda un texto en disco (diálogo); devuelve la ruta o null si se canceló. */
+  saveText(name: string, text: string, ext: 'txt' | 'cho'): Promise<string | null>;
 }
 
 export type StemId = 'vocals' | 'drums' | 'bass' | 'guitar' | 'piano' | 'other';

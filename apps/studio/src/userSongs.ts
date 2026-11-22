@@ -2,7 +2,7 @@
  * Tus canciones en Explorar: las que escribes, la progresión que guardaste escuchando y las que
  * salen de analizar un vídeo. Se guardan en este equipo y se pueden exportar e importar.
  */
-import { type Key, type SongbookEntry, playableSong, timedBars, noteToAscii } from '@imelody/core';
+import { type ChordSheet, type Key, type SongbookEntry, chordSheetSections, playableSong, timedBars, noteToAscii } from '@imelody/core';
 
 export interface UserSong extends SongbookEntry {
   origin: 'user' | 'video' | 'listen';
@@ -13,6 +13,35 @@ export interface UserSong extends SongbookEntry {
   /** Versión del análisis de vídeo que la creó. */
   analysis?: number;
   created: string;
+  /** Letra con acordes (descargada, abierta de un archivo o pegada). Solo en este equipo. */
+  sheet?: ChordSheet;
+  /** De dónde se descargó (enlace o «LRCLIB»), para poder volver a la fuente. */
+  downloadedFrom?: string;
+}
+
+/** Una canción con su letra y acordes (de «Descargar»): sus acordes también se tocan en «Acordes». */
+export function songFromSheet(sheet: ChordSheet, info: { title: string; artist: string; from?: string }): UserSong {
+  const sections = chordSheetSections(sheet);
+  return {
+    id: newSongId(),
+    title: info.title.trim() || 'Canción',
+    artist: info.artist.trim() || 'Desconocido',
+    genre: 'Descargadas',
+    key: sheet.key ?? sections[0]?.bars[0]?.split(/\s+/)[0] ?? 'C',
+    tempo: sheet.tempo ?? 90,
+    beats: 4,
+    difficulty: 2,
+    capo: sheet.capo,
+    strum: 'A · A R · R A R',
+    sections: sections.length ? sections : [{ name: 'Canción', bars: ['C'] }],
+    goodFor: ['guitar', 'piano', 'ukulele', 'bass', 'charango'],
+    publicDomain: false,
+    tip: 'Letra con acordes descargada: en un cifrado cada acorde ocupa un compás; ajusta el ritmo con «Editar» si hace falta.',
+    origin: 'user',
+    sheet,
+    downloadedFrom: info.from,
+    created: new Date().toISOString(),
+  };
 }
 
 /** Sube cuando mejora el análisis de vídeos: las canciones creadas antes se rehacen solas. */

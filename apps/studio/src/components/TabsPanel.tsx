@@ -60,7 +60,7 @@ interface Source {
   fixedTuning?: string;
 }
 
-interface SavedTab {
+export interface SavedTab {
   id: string;
   title: string;
   events: TabEvent[];
@@ -116,6 +116,13 @@ const loadSaved = (): SavedTab[] => {
     return [];
   }
 };
+
+/** Añade una tablatura a «Mis tablaturas» desde otra sección (las descargadas). */
+export function addSavedTab(tab: Omit<SavedTab, 'id' | 'saved'>): SavedTab {
+  const entry: SavedTab = { ...tab, id: `mia-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, saved: new Date().toISOString() };
+  storageSet(SAVED_KEY, JSON.stringify([entry, ...loadSaved()]));
+  return entry;
+}
 
 
 /**

@@ -2943,3 +2943,28 @@ html.dyli-window .dyli-deskpop .dyli-say {
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45); animation: none !important;
 }
 
+
+/* ---------- Descargar (partituras, tablaturas y letras con acordes) ---------- */
+.downloads-link { margin-top: 10px; }
+.downloads-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0 0; padding: 10px 14px; border: 1px solid var(--accent-2); border-radius: var(--radius-sm); background: rgba(154, 209, 75, 0.08); }
+.downloads-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.downloads-links small { opacity: .7; margin-left: 4px; }
+.downloads-sources { font-size: 13px; margin: 8px 0; line-height: 1.5; }
+.downloads-card { cursor: default; }
+.downloads-card:hover { background: var(--panel-2); }
+.downloads-formats { gap: 6px; margin-top: auto; padding-top: 6px; align-items: center; }
+.downloads-more { font-size: 12px; margin-left: auto; }
+.downloads-box { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.downloads-text { width: 100%; font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-size: 14px; line-height: 1.4; white-space: pre; overflow: auto; }
+.downloads-sheet { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+@media (max-width: 900px) { .downloads-sheet { grid-template-columns: 1fr; } }
+.downloads-preview { max-height: 520px; overflow: auto; padding: 10px 14px; background: var(--inset); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.downloads-elsewhere { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border-soft); font-size: 13px; }
+
+/* Letra con acordes: el acorde encima de su sílaba, en letra de ancho fijo. */
+.chord-sheet { font-size: 15px; }
+.chord-sheet-section { margin: 0 0 14px; }
+.chord-sheet-section h4 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent-cyan); }
+.chord-sheet-line pre { margin: 0; font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-size: inherit; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chord-sheet-chords { color: var(--accent-2); font-weight: 700; }
+.chord-sheet-lyric { color: var(--text); }

@@ -10,7 +10,13 @@ const T = require('./tools.cjs');
 
 /** Versión del conversor: lo que falló con una anterior se reintenta solo al actualizar. */
 const CONVERTER_VERSION = 2;
-const SCORE_EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.tif', '.tiff', '.mxl', '.musicxml', '.xml'];
+const SCORE_EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.tif', '.tiff', '.mxl', '.musicxml', '.xml', '.mid', '.midi'];
+/**
+ * Lo que se recoge de tus carpetas del escritorio: lo de siempre (sin MIDI, para no meter en la
+ * biblioteca los MIDI sueltos que tengas ahí). Los MIDI entran al añadirlos, descargarlos o
+ * soltarlos en «Añadir aquí».
+ */
+const DESKTOP_EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.tif', '.tiff', '.mxl', '.musicxml', '.xml'];
 const libraryDir = () => T.documentsDir('Partituras');
 /** Carpeta para dejar partituras nuevas: se procesan solas. */
 const inboxDir = () => T.documentsDir('Partituras', 'Añadir aquí');
@@ -42,10 +48,26 @@ function saveMeta(meta) {
  * Clave para no importar dos veces el mismo archivo: su contenido, no su nombre (renombrar o
  * mover una partitura ya importada no debe duplicarla).
  */
-const sourceKey = (file) => 'sha1:' + require('crypto').createHash('sha1').update(fs.readFileSync(file)).digest('hex');
+const keyOfBytes = (bytes) => 'sha1:' + require('crypto').createHash('sha1').update(bytes).digest('hex');
+const sourceKey = (file) => keyOfBytes(fs.readFileSync(file));
+
+/**
+ * Una partitura descargada: se escribe en `file` (dentro de «Añadir aquí») y se importa. Si ya
+ * estaba en la biblioteca (mismo contenido), no se guarda otra copia. `extra` queda en su meta.json
+ * (de dónde salió y con qué licencia).
+ */
+function importBytes(bytes, file, extra = {}) {
+  const existing = listEntries().find((e) => e.sourceKey === keyOfBytes(bytes));
+  if (existing) return { meta: existing, isNew: false };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, bytes);
+  return addFileEx(file, extra);
+}
+
+const kindOf = (ext) => (['.mxl', '.musicxml', '.xml'].includes(ext) ? 'musicxml' : ext === '.pdf' ? 'pdf' : ext === '.mid' || ext === '.midi' ? 'midi' : 'image');
 
 /** Importa un archivo; devuelve su entrada y si es nueva (para contar bien lo añadido). */
-function addFileEx(file) {
+function addFileEx(file, extra = {}) {
   const ext = path.extname(file).toLowerCase();
   if (!SCORE_EXTENSIONS.includes(ext)) return null;
   const key = sourceKey(file);
@@ -71,7 +93,7 @@ function addFileEx(file) {
     title,
     source: file,
     sourceKey: key,
-    kind: ['.mxl', '.musicxml', '.xml'].includes(ext) ? 'musicxml' : ext === '.pdf' ? 'pdf' : 'image',
+    kind: kindOf(ext),
     ext,
     status: 'pending',
     progress: '',
@@ -79,6 +101,7 @@ function addFileEx(file) {
     failedPages: [],
     error: null,
     added: new Date().toISOString(),
+    ...extra,
   };
   saveMeta(meta);
   enqueue(meta.id);
@@ -175,6 +198,17 @@ async function convert(id) {
     return;
   }
 
+  // MIDI (los de Mutopia salen de la partitura: notas y ritmo exactos) → MusicXML con music21.
+  if (meta.kind === 'midi') {
+    if (!T.toolsStatus().python) throw new Error('Falta Python en la carpeta de herramientas de iMelody.');
+    saveMeta({ ...meta, status: 'converting', progress: 'Pasando el MIDI a partitura…', error: null });
+    const out = await T.runTool(T.PYTHON, ['-I', T.toolScript('score_tools.py'), 'midi2xml', original, path.join(xmlDir, '001.xml'), meta.title], { timeoutMs: 5 * 60 * 1000, onSpawn: track });
+    const result = JSON.parse(out.trim().split(/\r?\n/).pop());
+    if (result.error || !fs.existsSync(path.join(xmlDir, '001.xml'))) throw new Error(`No se pudo leer el MIDI${result.error ? `: ${result.error}` : '.'}`);
+    saveMeta({ ...meta, status: 'ready', pages: 1, progress: '', converter: CONVERTER_VERSION, error: null });
+    return;
+  }
+
   const status = T.toolsStatus();
   if (!status.audiveris || !status.python) {
     throw new Error('Falta el lector de partituras (Audiveris) o Python en la carpeta de herramientas de iMelody.');
@@ -238,12 +272,12 @@ function desktopScoreFolders() {
   }
 }
 
-function scoreFilesIn(dir) {
+function scoreFilesIn(dir, extensions = DESKTOP_EXTENSIONS) {
   const out = [];
   for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, d.name);
-    if (d.isDirectory()) out.push(...scoreFilesIn(full));
-    else if (SCORE_EXTENSIONS.includes(path.extname(d.name).toLowerCase())) out.push(full);
+    if (d.isDirectory()) out.push(...scoreFilesIn(full, extensions));
+    else if (extensions.includes(path.extname(d.name).toLowerCase())) out.push(full);
   }
   return out;
 }
@@ -253,11 +287,12 @@ function watchFolders() {
   for (const w of watchers.splice(0)) w.close();
   const timers = new Map();
   for (const dir of [inboxDir(), ...desktopScoreFolders()]) {
+    const extensions = dir === inboxDir() ? SCORE_EXTENSIONS : DESKTOP_EXTENSIONS;
     try {
       const w = fs.watch(dir, { recursive: true }, (_event, name) => {
         if (!name) return;
         const file = path.join(dir, name);
-        if (!SCORE_EXTENSIONS.includes(path.extname(file).toLowerCase())) return;
+        if (!extensions.includes(path.extname(file).toLowerCase())) return;
         // Espera a que el archivo termine de copiarse.
         clearTimeout(timers.get(file));
         timers.set(
@@ -371,4 +406,4 @@ function registerScores() {
   });
 }
 
-module.exports = { registerScores };
+module.exports = { registerScores, importBytes };

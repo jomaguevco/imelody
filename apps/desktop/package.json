@@ -38,6 +38,7 @@
       "phonemic.html",
       "tools.cjs",
       "scores.cjs",
+      "downloads.cjs",
       "media.cjs",
       "lyricsOnline.cjs",
       "tools/**/*",
