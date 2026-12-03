@@ -91,6 +91,102 @@ const islas = {
   mascotBeat: (accent: boolean) => mascot.beat(accent),
   /** Pentagramas (VexFlow) hasta que el dibujo pase a Rust. */
   notation,
+  /**
+   * Afinador en Rust: la entrada de audio de useInstrumentInput sin React (mismas claves, mismos avisos, cuenta como
+   * práctica) y Dyli. El análisis de cada frame lo hace Rust (imelody-core).
+   */
+  afinador: {
+    /** Si se pone un MediaStream, se usa en vez del micrófono (pruebas con una señal sintética). */
+    streamPrueba: null as MediaStream | null,
+    /**
+     * Abre la entrada (desde un clic). `onFrame(frame)` recibe el LiveFrame; `onError(texto)` si se corta después.
+     * Devuelve `{ stop }` o rechaza con el texto del aviso.
+     */
+    async start(
+      onFrame: (frame: unknown) => void,
+      onError: (mensaje: string) => void,
+      frameSize: (sampleRate: number) => number,
+      keys: { device: string; channel: string } = { device: 'imelody.listen.device', channel: 'imelody.listen.channel' },
+    ): Promise<{ stop(): void }> {
+      const audio = await import('@imelody/audio');
+      const { trackPractice } = await import('./mascot/desk/practice');
+      const ERRORES: Record<string, string> = {
+        denied: 'No hay permiso para usar la entrada de audio.',
+        'not-found': 'No se encontró la interfaz de audio. Revisa que esté conectada.',
+        busy: 'Otro programa (FL Studio con ASIO4ALL) tiene ocupada la interfaz.',
+        unsupported: 'Este navegador no permite capturar audio.',
+      };
+      const leer = (k: string) => {
+        try {
+          return localStorage.getItem(k);
+        } catch {
+          return null;
+        }
+      };
+      const input = new audio.LiveInput();
+      let vivo = true;
+      let soltar = () => {};
+      const stop = () => {
+        vivo = false;
+        input.stop();
+        soltar();
+      };
+      try {
+        const label = leer(keys.device);
+        const prueba = window.imelodyIslands.afinador.streamPrueba;
+        const picked = prueba ? { id: undefined } : await audio.pickWorkingAudioInput(label);
+        const device = picked.id ? { id: picked.id } : undefined;
+        const saved = leer(keys.channel);
+        await input.start({
+          deviceId: device?.id,
+          channel: saved === '0' ? 0 : saved === '1' ? 1 : 'auto',
+          frameSize,
+          stream: prueba ?? undefined,
+          onInterrupted: () => {
+            void audio.resolveAudioInput(label).then((now) => onError(now.missing || !device ? 'Se desconectó la entrada de audio. Conéctala y vuelve a empezar.' : ERRORES.busy!));
+            stop();
+          },
+          onFrame: (frame) => {
+            if (vivo) onFrame(frame);
+          },
+        });
+      } catch (e) {
+        input.stop();
+        const kind = e instanceof audio.LiveInputError ? e.kind : 'unknown';
+        throw ERRORES[kind] ?? 'No se pudo abrir la entrada de audio.';
+      }
+      soltar = trackPractice(() => vivo && !document.hidden);
+      return { stop };
+    },
+    /** Dyli dentro del afinador: `set({ mood, lean, level })` cambia lo que hace. */
+    mascota(el: HTMLElement, size: number) {
+      let estado = { mood: 'idle', lean: 0, level: 0 };
+      let root: Root | null = null;
+      let fuera = false;
+      void import('./mascot/Mascot').then(({ Mascot }) => {
+        if (fuera) return;
+        root = createRoot(el);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        root.render(<Mascot size={size} getState={() => estado as any} beats={false} />);
+      });
+      return {
+        set(s: typeof estado) {
+          estado = s;
+        },
+        unmount() {
+          fuera = true;
+          const r = root;
+          if (r) queueMicrotask(() => r.unmount());
+        },
+      };
+    },
+    cheer: () => mascot.cheer(undefined, 'tuned'),
+    /** Pío de «alta»/«baja» y la cara de duda. */
+    lado: (side: 'sharp' | 'flat') => {
+      mascot.sound(side);
+      mascot.react('question', false);
+    },
+  },
 };
 
 declare global {
