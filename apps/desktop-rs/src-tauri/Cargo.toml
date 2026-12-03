@@ -1,0 +1,44 @@
+[package]
+name = "imelody-desktop"
+version = "0.3.0"
+description = "iMelody — estudio de composición musical (escritorio en Rust con Tauri)."
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+name = "imelody_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["process", "time", "sync", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+futures-util = "0.3"
+base64 = "0.22"
+aes-gcm = "0.10"
+percent-encoding = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+# Las mismas versiones que usa Tauri por dentro (cargo tree -i webview2-com).
+webview2-com = "0.39"
+windows-core = "0.62"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+
+# La interfaz compilada (apps/studio/dist) va dentro del ejecutable. Sin esta opción, Tauri carga el
+# servidor de Vite (devUrl) para desarrollar con recarga en vivo: `cargo run --no-default-features`.
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

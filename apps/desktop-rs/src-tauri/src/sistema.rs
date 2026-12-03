@@ -1,0 +1,224 @@
+//! FL Studio, MIDI, grabaciones y la ventana de Sonido: lo mismo que hacía main.cjs en Electron.
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tauri::ipc::{InvokeBody, Request};
+use tauri::{AppHandle, Manager};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
+const SIN_VENTANA: u32 = 0x0800_0000; // CREATE_NO_WINDOW
+
+fn salida(cmd: &str, args: &[&str]) -> String {
+    let mut c = Command::new(cmd);
+    c.args(args);
+    #[cfg(windows)]
+    c.creation_flags(SIN_VENTANA);
+    c.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+}
+
+/// Valor de `reg query`: la línea "  Nombre    REG_SZ    valor".
+fn registro(clave: &str, valor: &str) -> Option<String> {
+    let out = salida("reg", &["query", clave, "/v", valor]);
+    out.lines().find_map(|l| {
+        let l = l.trim();
+        let resto = l.strip_prefix(valor)?.trim_start();
+        let (_tipo, v) = resto.split_once(char::is_whitespace)?;
+        (resto.starts_with("REG_")).then(|| v.trim().to_string())
+    })
+}
+
+pub fn documentos(app: &AppHandle) -> PathBuf {
+    let base = app.path().document_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let d = base.join("iMelody");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// Igual que safeName de main.cjs: letras, números, espacio, _ . -; sin puntos al final; 80 caracteres.
+pub fn nombre_seguro(n: &str) -> String {
+    let limpio: String =
+        n.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '.' | '-')).collect::<String>();
+    let limpio = limpio.trim_end_matches('.').trim();
+    let corto: String = limpio.chars().take(80).collect();
+    if corto.is_empty() { "imelody".into() } else { corto }
+}
+
+/// "nombre.mid", "nombre 2.mid"…: nunca pisa un archivo anterior.
+fn libre(dir: &Path, base: &str, ext: &str) -> PathBuf {
+    let mut p = dir.join(format!("{base}.{ext}"));
+    let mut i = 2;
+    while p.exists() {
+        p = dir.join(format!("{base} {i}.{ext}"));
+        i += 1;
+    }
+    p
+}
+
+/// Bytes y nombre de un comando binario (cuerpo crudo + cabecera `name`).
+fn bytes_y_nombre(req: &Request<'_>) -> (Vec<u8>, String) {
+    let bytes = match req.body() {
+        InvokeBody::Raw(b) => b.clone(),
+        _ => Vec::new(),
+    };
+    let nombre = req
+        .headers()
+        .get("name")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned())
+        .unwrap_or_default();
+    (bytes, nombre)
+}
+
+fn guardar_midi(app: &AppHandle, bytes: &[u8], nombre: &str) -> Result<PathBuf, String> {
+    if bytes.len() < 14 || bytes.len() > 20 * 1024 * 1024 {
+        return Err("Datos MIDI no válidos.".into());
+    }
+    let seguro = nombre_seguro(nombre);
+    let base = seguro.strip_suffix(".mid").or_else(|| seguro.strip_suffix(".MID")).unwrap_or(&seguro);
+    let destino = libre(&documentos(app), base, "mid");
+    std::fs::write(&destino, bytes).map_err(|e| e.to_string())?;
+    Ok(destino)
+}
+
+fn buscar_fl() -> Option<PathBuf> {
+    for hive in ["HKLM", "HKCU"] {
+        if let Some(p) = registro(&format!("{hive}\\SOFTWARE\\Image-Line\\Shared\\Paths"), "FL Studio") {
+            let p = PathBuf::from(p);
+            if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) && p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    for dir in ["C:\\Program Files\\Image-Line", "C:\\Program Files (x86)\\Image-Line"] {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
+        let mut versiones: Vec<String> = rd
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with("FL Studio ") && n[10..].starts_with(|c: char| c.is_ascii_digit()))
+            .collect();
+        versiones.sort();
+        for v in versiones.iter().rev() {
+            for exe in ["FL64.exe", "FL.exe"] {
+                let p = Path::new(dir).join(v).join(exe);
+                if p.exists() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn fl_abierto() -> bool {
+    salida("tasklist", &["/FI", "IMAGENAME eq FL64.exe", "/FO", "CSV", "/NH"]).to_lowercase().contains("fl64.exe")
+}
+
+fn mostrar_en_carpeta(p: &Path) {
+    let _ = Command::new("explorer").arg(format!("/select,{}", p.display())).spawn();
+}
+
+#[tauri::command]
+pub async fn fl_status() -> Value {
+    tauri::async_runtime::spawn_blocking(|| {
+        let p = buscar_fl();
+        json!({ "installed": p.is_some(), "running": fl_abierto(), "path": p })
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "installed": false, "running": false, "path": null }))
+}
+
+#[tauri::command]
+pub fn midi_save(app: AppHandle, request: Request<'_>) -> Value {
+    let (b, n) = bytes_y_nombre(&request);
+    match guardar_midi(&app, &b, &n) {
+        Ok(p) => json!({ "ok": true, "path": p }),
+        Err(m) => json!({ "ok": false, "message": m }),
+    }
+}
+
+#[tauri::command]
+pub fn fl_open(app: AppHandle, request: Request<'_>) -> Value {
+    let (b, n) = bytes_y_nombre(&request);
+    let destino = match guardar_midi(&app, &b, &n) {
+        Ok(p) => p,
+        Err(m) => return json!({ "ok": false, "message": m }),
+    };
+    // Con FL Studio abierto no le pasamos el archivo: podría sustituir tu proyecto.
+    if fl_abierto() {
+        mostrar_en_carpeta(&destino);
+        return json!({ "ok": true, "mode": "saved", "path": destino,
+            "message": "FL Studio ya está abierto y no toqué tu proyecto. Arrastra el MIDI al Channel Rack." });
+    }
+    let Some(fl) = buscar_fl() else {
+        mostrar_en_carpeta(&destino);
+        return json!({ "ok": true, "mode": "saved", "path": destino, "message": "No encontré FL Studio. MIDI guardado." });
+    };
+    if Command::new(fl).arg(&destino).spawn().is_err() {
+        mostrar_en_carpeta(&destino);
+    }
+    json!({ "ok": true, "mode": "opened", "path": destino, "message": "Abriendo FL Studio con tu progresión…" })
+}
+
+/// Reescribe siempre el mismo script: FL Studio lo lee al lanzarlo desde el Piano Roll.
+#[tauri::command]
+pub fn fl_update_script(app: AppHandle, text: String) -> Value {
+    if text.len() > 2 * 1024 * 1024 {
+        return json!({ "ok": false });
+    }
+    let base = registro("HKCU\\SOFTWARE\\Image-Line\\Shared\\Paths", "Shared data")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| documentos(&app).parent().map(|d| d.join("Image-Line")).unwrap_or_default());
+    let dir = base.join("FL Studio").join("Settings").join("Piano roll scripts");
+    let destino = dir.join("iMelody.pyscript");
+    match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&destino, text)) {
+        Ok(()) => json!({ "ok": true, "path": destino }),
+        Err(e) => json!({ "ok": false, "message": e.to_string() }),
+    }
+}
+
+#[tauri::command]
+pub fn recording_save(app: AppHandle, request: Request<'_>) -> Value {
+    let (b, n) = bytes_y_nombre(&request);
+    if b.len() < 44 || b.len() > 200 * 1024 * 1024 {
+        return json!({ "ok": false, "message": "Grabación no válida." });
+    }
+    let dir = documentos(&app).join("Muestras");
+    let _ = std::fs::create_dir_all(&dir);
+    let destino = libre(&dir, &nombre_seguro(&n), "wav");
+    match std::fs::write(&destino, b) {
+        Ok(()) => json!({ "ok": true, "path": destino }),
+        Err(e) => json!({ "ok": false, "message": e.to_string() }),
+    }
+}
+
+/// Solo abre la ventana de Sonido de Windows: los cambios los haces tú.
+#[tauri::command]
+pub fn open_sound_settings() {
+    let _ = Command::new("control").arg("mmsys.cpl,,1").spawn();
+}
+
+/// Arrastrar el MIDI a FL Studio: llega en la siguiente etapa (arrastre nativo de Windows).
+#[tauri::command]
+pub fn midi_drag(path: String) -> Result<(), String> {
+    let _ = path;
+    Err("arrastre nativo pendiente en la versión en Rust".into())
+}
+
+#[tauri::command]
+pub fn set_zoom(window: tauri::WebviewWindow, factor: f64) -> Result<(), String> {
+    window.set_zoom(factor.clamp(0.7, 1.8)).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn nombres_seguros_como_en_electron() {
+        assert_eq!(nombre_seguro("Mi canción: ¿final?.mid"), "Mi canción final.mid");
+        assert_eq!(nombre_seguro("..."), "imelody");
+        assert_eq!(nombre_seguro("a/b\\c"), "abc");
+        assert_eq!(nombre_seguro(&"x".repeat(100)).len(), 80);
+    }
+}

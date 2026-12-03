@@ -1,0 +1,110 @@
+//! iMelody de escritorio en Rust (Tauri 2). Sustituye a apps/desktop (Electron) parte por parte: la
+//! interfaz (apps/studio) es la misma y habla con Rust por `window.imelodyDesktop` (puente.js).
+mod asistente;
+mod claves;
+mod sistema;
+
+use std::path::PathBuf;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+/// Carpeta de datos: la misma que usaba Electron (%APPDATA%\@imelody\desktop), así se conservan las
+/// claves de Lyra, sus registros y lo demás.
+pub struct Rutas {
+    pub datos: PathBuf,
+}
+
+fn carpeta_datos(app: &tauri::AppHandle) -> PathBuf {
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| app.path().config_dir().ok())
+        .unwrap_or_else(std::env::temp_dir);
+    let d = base.join("@imelody").join("desktop");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// Opciones de WebView2 (Chromium): Lyra habla sin esperar un clic, y Chromium nunca mueve volúmenes de
+/// Windows por su cuenta (ver main.cjs, 18-nov). Se conservan las opciones que Tauri pone por defecto.
+const ARGS_NAVEGADOR: &str = "--autoplay-policy=no-user-gesture-required \
+--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,WebRtcAllowInputVolumeAdjustment";
+
+fn abrir_ventana(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("iMelody")
+        .inner_size(1280.0, 860.0)
+        .min_inner_size(900.0, 600.0)
+        .background_color(tauri::window::Color(12, 10, 9, 255))
+        .visible(false)
+        .additional_browser_args(ARGS_NAVEGADOR)
+        .initialization_script(include_str!("puente.js"))
+        .build()?;
+    #[cfg(windows)]
+    w.with_webview(|wv| permisos::conceder(&wv))?;
+    w.maximize()?;
+    w.show()?;
+    Ok(())
+}
+
+/// La página local solo necesita audio (guitarra y micro) y MIDI: eso se concede sin preguntar, como en
+/// Electron; cualquier otro permiso se niega sin mostrar el diálogo de WebView2.
+#[cfg(windows)]
+mod permisos {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use webview2_com::PermissionRequestedEventHandler;
+
+    pub fn conceder(wv: &tauri::webview::PlatformWebview) {
+        // SAFETY: llamadas COM sobre el WebView2 vivo de esta ventana, en el hilo de la interfaz.
+        unsafe {
+            let Ok(core) = wv.controller().CoreWebView2() else { return };
+            let manejador = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut tipo = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+                args.PermissionKind(&mut tipo)?;
+                let permitido = [
+                    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+                    COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+                    COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES,
+                ]
+                .contains(&tipo);
+                args.SetState(if permitido { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY })
+            }));
+            let mut token = 0i64;
+            let _ = core.add_PermissionRequested(&manejador, &mut token);
+        }
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        // Una sola iMelody: abrirla otra vez trae la ventana que ya está.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        .setup(|app| {
+            let datos = carpeta_datos(app.handle());
+            app.manage(Rutas { datos });
+            abrir_ventana(app.handle())?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            sistema::set_zoom,
+            sistema::fl_status,
+            sistema::fl_open,
+            sistema::midi_save,
+            sistema::midi_drag,
+            sistema::fl_update_script,
+            sistema::open_sound_settings,
+            sistema::recording_save,
+            asistente::assistant_status,
+            asistente::assistant_set_keys,
+            asistente::assistant_chat,
+            asistente::assistant_costs,
+        ])
+        .run(tauri::generate_context!())
+        .expect("no se pudo iniciar iMelody");
+}

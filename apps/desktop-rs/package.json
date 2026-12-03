@@ -1,0 +1,12 @@
+{
+  "name": "@imelody/desktop-rs",
+  "private": true,
+  "version": "0.3.0",
+  "description": "iMelody de escritorio en Rust (Tauri 2). Sustituye a apps/desktop (Electron).",
+  "scripts": {
+    "cerebro": "node scripts/cerebro.cjs",
+    "web": "cd ../.. && npm run build",
+    "dev": "npm run cerebro && cargo run --manifest-path src-tauri/Cargo.toml",
+    "build": "npm run cerebro && cargo build --release --manifest-path src-tauri/Cargo.toml"
+  }
+}

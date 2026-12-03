@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "La página solo puede pedir los comandos de iMelody y escuchar sus eventos.",
+  "windows": ["main", "dyli"],
+  "permissions": ["core:default"]
+}
