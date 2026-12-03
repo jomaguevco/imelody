@@ -91,6 +91,16 @@ const islas = {
   mascotBeat: (accent: boolean) => mascot.beat(accent),
   /** Pentagramas (VexFlow) hasta que el dibujo pase a Rust. */
   notation,
+  /** «Melodías»: exportar a MIDI y a audio (@imelody/audio). */
+  melodyExport: () =>
+    import('@imelody/audio').then((m) => ({
+      melodyToMidi: m.melodyToMidi,
+      downloadMidi: m.downloadMidi,
+      renderMelodyToWav: m.renderMelodyToWav,
+      downloadWav: m.downloadWav,
+    })),
+  /** Teclado MIDI compartido sin React: getState, subscribe, onNote, onPad, autoConnect, connect. */
+  midiKeyboard: () => import('./useMidiKeyboard').then((m) => m.midiKeyboardManager),
 };
 
 declare global {
