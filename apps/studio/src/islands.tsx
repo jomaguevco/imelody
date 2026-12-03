@@ -196,7 +196,44 @@ const islas = {
       downloadWav: m.downloadWav,
     })),
   /** Teclado MIDI compartido sin React: getState, subscribe, onNote, onPad, autoConnect, connect. */
-  midiKeyboard: () => import('./useMidiKeyboard').then((m) => m.midiKeyboardManager),
+  midiKeyboard: (): Promise<unknown> => import('./useMidiKeyboard').then((m) => m.midiKeyboardManager),
+  /** Descargar una progresión como MIDI (progressionToMidi + downloadMidi de @imelody/audio). Lo usa Progresiones. */
+  descargarProgresionMidi: (p: unknown, tempo: number, pulsos: number, nombre: string) =>
+    import('@imelody/audio').then((a) => a.downloadMidi(a.progressionToMidi(p as Parameters<typeof a.progressionToMidi>[0], tempo, pulsos), nombre)),
+  /**
+   * Teclado MIDI compartido (useMidiKeyboard.ts) sin React, para secciones en Rust (Progresiones). `cbs.estado` recibe
+   * { status, ports, deviceLabel, held, sustain } en cada cambio; `nota`, `pad` y `cc`, los eventos con `held` (teclas
+   * pulsadas en ese momento). Devuelve { conectar, pulsar, soltar, cerrar }.
+   */
+  midiTeclado: (cbs: Partial<Record<'estado' | 'nota' | 'pad' | 'cc', (v: unknown) => void>>) => {
+    const root = createRoot(document.createElement('div'));
+    const kbRef: { kb: { connect(): Promise<void>; press(m: number, v?: number): void; release(m: number): void } | null } = { kb: null };
+    let cerrada = false;
+    void import('./useMidiKeyboard').then((m) => {
+      if (cerrada) return;
+      const conHeld = (e: object) => ({ ...e, held: [...m.midiKeyboardState().held] });
+      const Puente = () => {
+        const kb = m.useMidiKeyboard();
+        kbRef.kb = kb;
+        const { status, ports, deviceLabel, held, sustain } = kb;
+        React.useEffect(() => cbs.estado?.({ status, ports, deviceLabel, held: [...held], sustain }), [status, ports, deviceLabel, held, sustain]);
+        m.useMidiNotes((e) => cbs.nota?.(conHeld(e)));
+        m.useMidiPads((e) => cbs.pad?.(conHeld(e)));
+        m.useMidiCc((e) => cbs.cc?.(conHeld(e)));
+        return null;
+      };
+      root.render(<Puente />);
+    });
+    return {
+      conectar: () => kbRef.kb?.connect(),
+      pulsar: (midi: number, vel?: number) => kbRef.kb?.press(midi, vel),
+      soltar: (midi: number) => kbRef.kb?.release(midi),
+      cerrar: () => {
+        cerrada = true;
+        queueMicrotask(() => root.unmount());
+      },
+    };
+  },
 };
 
 declare global {
