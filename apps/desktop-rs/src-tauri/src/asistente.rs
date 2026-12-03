@@ -1,6 +1,7 @@
 //! El cerebro de Lyra: Claude en streaming, con las mismas opciones que la versión de Electron
-//! (apps/desktop/assistant.cjs): modo rápido con vuelta a velocidad normal, respaldo del servidor ante
-//! rechazos, esfuerzo bajo y el prompt en caché. Las claves nunca llegan a la página.
+//! (apps/desktop/assistant.cjs): lo más barato que responde bien a preguntas sencillas de música. Claude
+//! Haiku 5.5 (modelo en lyraBrain.cjs), esfuerzo bajo, velocidad normal y el prompt y las herramientas en
+//! caché. Las claves nunca llegan a la página.
 //!
 //! Nuevo: cada consulta se apunta en `lyra-costos.jsonl` (tokens y costo en dólares), para medir cuánto
 //! cuesta Lyra de verdad antes de decidir dónde más usar Claude.
@@ -14,7 +15,6 @@ use tauri::{AppHandle, Emitter, Manager};
 
 const API: &str = "https://api.anthropic.com/v1/messages";
 const VERSION_API: &str = "2026-10-21";
-const BETA: &str = "server-side-fallback-2026-07-01";
 
 struct Cerebro {
     model: String,
@@ -74,77 +74,48 @@ pub fn assistant_set_keys(app: AppHandle, patch: Value) -> Result<Value, String>
 
 /* ---------------- Costo ---------------- */
 
-/// Precio en dólares por millón de tokens: (entrada, salida, escribir caché 5 min, leer caché).
-/// Fuente: platform.claude.com/docs (Claude Opus 5.5: 4 / 20 / 5 / 0,20; el modo rápido cuesta el doble,
-/// y los multiplicadores de caché se aplican encima). Un modelo que no está aquí se apunta sin costo.
-pub fn precio(modelo: &str, rapido: bool) -> Option<[f64; 4]> {
-    let base = if modelo.starts_with("claude-opus-5-5") { [4.0, 20.0, 5.0, 0.20] } else { return None };
-    let m = if rapido { 2.0 } else { 1.0 };
-    Some(base.map(|p| p * m))
-}
-
 fn n(u: &Value, campo: &str) -> u64 {
     u.get(campo).and_then(Value::as_u64).unwrap_or(0)
 }
 
-/// Costo de un uso (una respuesta o un intento dentro de `usage.iterations`).
-pub fn costo(modelo: &str, rapido: bool, u: &Value) -> Option<f64> {
-    let p = precio(modelo, rapido)?;
+/// Precio en dólares por millón de tokens: (entrada, salida, escribir caché 5 min, leer caché).
+/// Fuente: platform.claude.com/docs. Claude Haiku 5.5 tiene dos tarifas según el largo del prompt (todo lo
+/// que entra: nuevo, escrito en caché y leído de caché): hasta 100.000 tokens, 0,10 / 0,50; más largo,
+/// 0,50 / 2,50. La caché cuesta 1,25× al escribirla y 0,1× al leerla. Un modelo que no está aquí se
+/// apunta sin costo (y se nombra).
+pub fn precio(modelo: &str, prompt: u64) -> Option<[f64; 4]> {
+    let (entrada, salida) = if modelo.starts_with("claude-haiku-5-5") {
+        if prompt <= 100_000 { (0.10, 0.50) } else { (0.50, 2.50) }
+    } else if modelo.starts_with("claude-opus-5-5") {
+        (4.0, 20.0)
+    } else {
+        return None;
+    };
+    Some([entrada, salida, entrada * 1.25, entrada * 0.1])
+}
+
+/// Costo de una respuesta.
+pub fn costo(modelo: &str, u: &Value) -> Option<f64> {
     let t = [n(u, "input_tokens"), n(u, "output_tokens"), n(u, "cache_creation_input_tokens"), n(u, "cache_read_input_tokens")];
+    let p = precio(modelo, t[0] + t[2] + t[3])?;
     Some(t.iter().zip(p).map(|(t, p)| *t as f64 * p / 1e6).sum())
 }
 
-/// La línea que se apunta por consulta. Con respaldo del servidor, `usage.iterations` trae cada intento
-/// (también el del modelo que rechazó): se suma cada uno a su precio.
-///
-/// Lo que no se sabe no se inventa: `usage.speed` es la velocidad del primer intento (la API no informa la
-/// del respaldo, que se cuenta a velocidad normal); un rechazo antes de responder solo se cobra en algunas
-/// categorías, y aquí se cuenta siempre. En esos casos la línea lleva `"aprox": true` (el costo es un
-/// máximo). Un modelo sin precio conocido no se suma y se nombra en `sin_tarifa`.
+/// La línea que se apunta por consulta en `lyra-costos.jsonl`.
 pub fn registro(request_id: i64, modelo: &str, uso: &Value, ms: u128) -> Value {
-    let rapido = uso.get("speed").and_then(Value::as_str) == Some("fast");
-    let intentos: Vec<(String, bool, Value)> = match uso.get("iterations").and_then(Value::as_array) {
-        Some(its) if !its.is_empty() => its
-            .iter()
-            .enumerate()
-            .map(|(i, it)| {
-                let r = match it.get("speed").and_then(Value::as_str) {
-                    Some(v) => v == "fast",
-                    None => i == 0 && rapido,
-                };
-                (it["model"].as_str().unwrap_or(modelo).to_string(), r, it.clone())
-            })
-            .collect(),
-        _ => vec![(modelo.to_string(), rapido, uso.clone())],
-    };
-    let mut usd = 0.0;
-    let mut sin_tarifa: Vec<String> = Vec::new();
-    for (m, r, u) in &intentos {
-        match costo(m, *r, u) {
-            Some(c) => usd += c,
-            None if !sin_tarifa.contains(m) => sin_tarifa.push(m.clone()),
-            None => {}
-        }
-    }
-    let suma = |c: &str| intentos.iter().map(|(_, _, u)| n(u, c)).sum::<u64>();
     let mut linea = json!({
         "fecha": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         "consulta": request_id,
         "modelo": modelo,
-        "velocidad": if rapido { "fast" } else { "standard" },
-        "entrada": suma("input_tokens"),
-        "salida": suma("output_tokens"),
-        "cache_escrita": suma("cache_creation_input_tokens"),
-        "cache_leida": suma("cache_read_input_tokens"),
-        "intentos": intentos.len(),
-        "usd": (usd * 1e6).round() / 1e6,
+        "entrada": n(uso, "input_tokens"),
+        "salida": n(uso, "output_tokens"),
+        "cache_escrita": n(uso, "cache_creation_input_tokens"),
+        "cache_leida": n(uso, "cache_read_input_tokens"),
+        "usd": costo(modelo, uso).map_or(0.0, |c| (c * 1e7).round() / 1e7),
         "ms": ms,
     });
-    if intentos.len() > 1 {
-        linea["aprox"] = json!(true);
-    }
-    if !sin_tarifa.is_empty() {
-        linea["sin_tarifa"] = json!(sin_tarifa);
+    if costo(modelo, uso).is_none() {
+        linea["sin_tarifa"] = json!(modelo);
     }
     linea
 }
@@ -276,7 +247,7 @@ impl Armado {
 }
 
 enum Fallo {
-    Http { status: u16, mensaje: String, envio: bool },
+    Http { status: u16, mensaje: String },
     Red(String),
     Stream(String),
 }
@@ -287,27 +258,21 @@ async fn una_vez(
     clave: &str,
     request_id: i64,
     messages: &Value,
-    rapido: bool,
 ) -> Result<Armado, Fallo> {
     let c = cerebro();
-    let mut cuerpo = json!({
+    let cuerpo = json!({
         "model": c.model,
         "max_tokens": 16000,
         "stream": true,
-        "fallbacks": "default",
         "output_config": { "effort": "low" },
         "system": [{ "type": "text", "text": c.system, "cache_control": { "type": "ephemeral" } }],
         "tools": c.tools,
         "messages": messages,
     });
-    if rapido {
-        cuerpo["speed"] = json!("fast");
-    }
     let r = http()
         .post(API)
         .header("x-api-key", clave)
         .header("anthropic-version", VERSION_API)
-        .header("anthropic-beta", BETA)
         .json(&cuerpo)
         .send()
         .await
@@ -319,7 +284,7 @@ async fn una_vez(
             .ok()
             .and_then(|v| v["error"]["message"].as_str().map(String::from))
             .unwrap_or(t);
-        return Err(Fallo::Http { status, mensaje, envio: false });
+        return Err(Fallo::Http { status, mensaje });
     }
     let mut armado = Armado::default();
     let mut envio = false;
@@ -334,7 +299,7 @@ async fn una_vez(
                     let _ = app.emit_to(destino, "assistant:delta", json!([request_id, t]));
                 }
                 Paso::Error(status, m) => {
-                    return Err(if envio { Fallo::Stream(m) } else { Fallo::Http { status, mensaje: m, envio } })
+                    return Err(if envio { Fallo::Stream(m) } else { Fallo::Http { status, mensaje: m } })
                 }
                 Paso::Nada => {}
             }
@@ -387,13 +352,11 @@ pub async fn assistant_chat(app: AppHandle, window: tauri::WebviewWindow, reques
         return json!({ "error": "Falta la clave de Claude (Anthropic).", "kind": "nokey" });
     }
     let inicio = std::time::Instant::now();
-    // Modo rápido; si no está disponible (400), se agotó su límite (429) o no hay capacidad (529), y aún
-    // no se mostró texto,
-    // se repite a velocidad normal.
-    let mut r = una_vez(&app, &destino, &k.anthropic, request_id, &messages, true).await;
-    if let Err(Fallo::Http { status: 400 | 429 | 529, mensaje, envio: false }) = &r {
-        log_error(&dir, "chat (modo rápido, se repite a velocidad normal)", mensaje);
-        r = una_vez(&app, &destino, &k.anthropic, request_id, &messages, false).await;
+    let mut r = una_vez(&app, &destino, &k.anthropic, request_id, &messages).await;
+    // Claude saturado (529) antes de escribir nada: un segundo intento (lo fallido no se cobra).
+    if let Err(Fallo::Http { status: 529, mensaje }) = &r {
+        log_error(&dir, "chat (saturado, se repite)", mensaje);
+        r = una_vez(&app, &destino, &k.anthropic, request_id, &messages).await;
     }
     match r {
         Ok(a) => {
@@ -428,7 +391,7 @@ mod pruebas {
     #[test]
     fn arma_texto_y_herramienta_del_stream() {
         let evs = [
-            json!({"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":3000,"output_tokens":1}}}),
+            json!({"type":"message_start","message":{"model":"claude-haiku-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":3000,"output_tokens":1}}}),
             json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
             json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ho"}}),
             json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"la"}}),
@@ -437,7 +400,7 @@ mod pruebas {
             json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"bpm\":"}}),
             json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"90}"}}),
             json!({"type":"content_block_stop","index":1}),
-            json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":40,"speed":"fast"}}),
+            json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":40}}),
             json!({"type":"message_stop"}),
         ];
         let mut a = Armado::default();
@@ -453,7 +416,6 @@ mod pruebas {
         assert_eq!(a.stop_reason, "tool_use");
         assert_eq!(a.uso["input_tokens"], 10);
         assert_eq!(a.uso["output_tokens"], 40);
-        assert_eq!(a.uso["speed"], "fast");
         assert!(a.completo);
     }
 
@@ -479,28 +441,20 @@ mod pruebas {
     }
 
     #[test]
-    fn costo_normal_rapido_y_con_intentos() {
-        let u = json!({"input_tokens":1_000_000,"output_tokens":1_000_000,"cache_creation_input_tokens":0,"cache_read_input_tokens":1_000_000});
-        assert!((costo("claude-opus-5-5", false, &u).unwrap() - 24.2).abs() < 1e-9);
-        assert!((costo("claude-opus-5-5", true, &u).unwrap() - 48.4).abs() < 1e-9);
-        assert!(costo("claude-otro", false, &u).is_none());
-        let r = registro(7, "claude-opus-5-5", &json!({"input_tokens":500,"output_tokens":100,"speed":"fast"}), 900);
-        assert_eq!(r["velocidad"], "fast");
-        assert_eq!(r["usd"], json!(0.008));
-        // Respaldo: el primer intento a velocidad rápida, el segundo (sin tarifa conocida) no se suma pero
-        // se nombra; lo conocido sí se cuenta, y la línea queda marcada como aproximada.
-        let r = registro(8, "claude-opus-5-5", &json!({"speed":"fast","iterations":[
-            {"model":"claude-opus-5-5","input_tokens":1000,"output_tokens":0},
-            {"model":"claude-x","input_tokens":100,"output_tokens":50}]}), 1);
-        assert_eq!(r["intentos"], 2);
-        assert_eq!(r["usd"], json!(0.008));
-        assert_eq!(r["sin_tarifa"], json!(["claude-x"]));
-        assert_eq!(r["aprox"], true);
-        assert_eq!(r["entrada"], 1100);
-        // El segundo intento de Opus 5.5 se cuenta a velocidad normal: 1000 × 8 + 1000 × 4 por millón.
-        let r = registro(9, "claude-opus-5-5", &json!({"speed":"fast","iterations":[
-            {"model":"claude-opus-5-5","input_tokens":1000,"output_tokens":0},
-            {"model":"claude-opus-5-5","input_tokens":1000,"output_tokens":0}]}), 1);
-        assert_eq!(r["usd"], json!(0.012));
+    fn costo_de_haiku_con_sus_dos_tarifas() {
+        // Una pregunta típica: 40 tokens nuevos, 3.000 leídos de caché, 120 de respuesta.
+        let u = json!({"input_tokens":40,"output_tokens":120,"cache_read_input_tokens":3000});
+        let c = costo("claude-haiku-5-5", &u).unwrap();
+        assert!((c - (40.0 * 0.10 + 120.0 * 0.50 + 3000.0 * 0.01) / 1e6).abs() < 1e-15);
+        // La primera, que escribe la caché: 1,25 × 0,10.
+        let u = json!({"input_tokens":10,"output_tokens":0,"cache_creation_input_tokens":1_000_000});
+        assert!(costo("claude-haiku-5-5", &u).unwrap() > 0.6); // más de 100.000 tokens: tarifa alta (0,625)
+        let u = json!({"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":100_000});
+        assert!((costo("claude-haiku-5-5", &u).unwrap() - 0.0125).abs() < 1e-12);
+        assert!(costo("claude-otro", &u).is_none());
+        let r = registro(7, "claude-haiku-5-5", &json!({"input_tokens":500,"output_tokens":100}), 900);
+        assert_eq!(r["usd"], json!(0.0001));
+        assert!(r.get("sin_tarifa").is_none());
+        assert_eq!(registro(8, "claude-x", &json!({}), 1)["sin_tarifa"], "claude-x");
     }
 }

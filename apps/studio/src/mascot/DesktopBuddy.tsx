@@ -65,7 +65,7 @@ const dropSlot = (i: number, side: 'left' | 'right') => {
 };
 /** Dónde van las utilidades (px desde el centro de Dyli, y abajo): arriba, a los lados del arco de opciones. */
 const UTIL_POS = { app: { x: -136, y: -64 }, mute: { x: 136, y: -112 }, close: { x: 136, y: -64 } } as const;
-/** 19-nov: ¿hay un asistente en la capa del escritorio que viaja a la app? Ya no (el escritorio es de Cosmo). */
+/** ¿Hay un asistente en la capa del escritorio que viaja a la app? Ya no: Lyra vive solo dentro de la app. */
 const DESK_LAYER = false as boolean;
 const desk = (): DeskBridge | null => (window as unknown as { imelodyDesktop?: DeskBridge }).imelodyDesktop ?? null;
 const bridge = (): BuddyBridge | null => desk()?.buddy ?? null;
@@ -426,7 +426,7 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
   const topRef = useRef<HTMLDivElement>(null);
   const topOrbRef = useRef<HTMLDivElement>(null);
   const hereBridge = (window as unknown as { imelodyDesktop?: { buddy?: { onHere?: (fn: (h: boolean) => void) => () => void; reportSlot?: (r: { x: number; y: number; w: number; h: number }) => void } } }).imelodyDesktop?.buddy;
-  // 19-nov: Lyra (antes Dyli) vive siempre aquí, en la barra de arriba: el escritorio ahora es de Cosmo (otro programa).
+  // Lyra vive siempre aquí, en la barra de arriba de la app.
   const [topHere, setTopHere] = useState(true);
   const [yieldLeft, setYieldLeft] = useState(false);
   const [popLeft, setPopLeft] = useState(200);
@@ -668,19 +668,6 @@ export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
     throw new Error(`Herramienta desconocida: ${name}`);
   };
   const talk = useAssistant(contextText, runTool);
-  // 19-nov: Cosmo (el asistente del escritorio) le pide cosas a Lyra: las atiende como si se las dijeras tú.
-  const lyraTalkRef = useRef(talk);
-  lyraTalkRef.current = talk;
-  useEffect(() => {
-    if (!docked) return undefined;
-    const ly = (window as unknown as { imelodyDesktop?: { lyra?: { onAsk: (fn: (id: string, text: string) => void) => () => void; answer: (id: string, text: string) => void } } }).imelodyDesktop?.lyra;
-    if (!ly) return undefined;
-    return ly.onAsk((id, text) => {
-      void lyraTalkRef.current.ask(`[Te lo pide Cosmo, el asistente del escritorio de tu usuario] ${text}`)
-        .then((a) => ly.answer(id, a || 'Hecho.'))
-        .catch((e: unknown) => ly.answer(id, `No pude: ${e instanceof Error ? e.message : 'error'}`));
-    });
-  }, [docked]);
   // Para las pruebas (solo con «imelody.debug» = 1): preguntarle por texto y ver en qué fase está.
   try {
     if (localStorage.getItem('imelody.debug') === '1')

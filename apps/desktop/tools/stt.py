@@ -1,4 +1,4 @@
-"""Oído de Dyli: Whisper (faster-whisper large-v3) como servidor que se queda cargado.
+"""Oído de Lyra: Whisper (faster-whisper large-v3) como servidor que se queda cargado.
 
 Lee por la entrada estándar una ruta de WAV por línea y responde una línea JSON {"text": ...} (o
 {"error": ...}). El modelo se carga una vez (unos segundos) y después cada frase tarda poco en la GPU.
@@ -14,7 +14,7 @@ import os
 import sys
 
 PROMPT = (
-    "Dyli, ¿qué acordes van en La menor? Pon el metrónomo a 90. Dyli, afina mi guitarra. Acordes, tonalidad, "
+    "Lyra, ¿qué acordes van en La menor? Pon el metrónomo a 90. Lyra, afina mi guitarra. Acordes, tonalidad, "
     "escala, metrónomo, afinador, BPM, Do, Re, Mi, Fa, Sol, La, Si, sostenido, bemol, menor, mayor, séptima, "
     "cejilla, FL Studio, iMelody."
 )

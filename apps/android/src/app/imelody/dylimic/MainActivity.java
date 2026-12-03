@@ -157,8 +157,8 @@ public class MainActivity extends Activity {
         if (askedOverlay || getSharedPreferences("buddy", MODE_PRIVATE).getBoolean("overlayDeclined", false)) return;
         askedOverlay = true;
         new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Dyli fuera de iMelody")
-                .setMessage("Para que Dyli siga contigo cuando sales de la app (como en el PC), Android pide el permiso «Mostrar sobre otras apps». "
+                .setTitle("Lyra fuera de iMelody")
+                .setMessage("Para que Lyra siga contigo cuando sales de la app (como en el PC), Android pide el permiso «Mostrar sobre otras apps». "
                         + "Mientras esté fuera verás un aviso fijo en las notificaciones.")
                 .setPositiveButton("Activar", (d, w) -> {
                     try {

@@ -8,10 +8,10 @@
 
   // [lo que dice el escritorio, lo que dice la tablet] (por orden: las frases largas antes que sus trozos)
   var TEXT = [
-    ['Llevar a Dyli al escritorio', 'Sacar a Dyli de la app'],
+    ['Llevar a Lyra al escritorio', 'Sacar a Lyra de la app'],
     ['Estoy en tu escritorio. Toca el huevo para traerme aquí.', 'Estoy fuera de la app. Toca el huevo para traerme aquí.'],
-    ['Dyli está en tu escritorio: toca el huevo para traerlo aquí', 'Dyli está fuera de la app: toca el huevo para traerlo aquí'],
-    ['Di «Hola, Dyli», mantenlo pulsado o Ctrl+Alt+D', 'Di «Hola, Dyli» o mantenlo pulsado'],
+    ['Lyra está en tu escritorio: toca el huevo para traerla aquí', 'Lyra está fuera de la app: toca el huevo para traerla aquí'],
+    ['Di «Hola, Lyra», mantenlo pulsado o Ctrl+Alt+D', 'Di «Hola, Lyra» o mantenlo pulsado'],
     ['Desde cualquier programa: Ctrl+Alt+R.', ''],
     [' (Ctrl+Alt+D)', ''],
     [' (Ctrl+Alt+R)', ''],

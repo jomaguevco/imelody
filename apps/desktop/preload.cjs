@@ -43,16 +43,7 @@ contextBridge.exposeInMainWorld('imelodyDesktop', {
       return () => ipcRenderer.removeListener('buddy:hotkey', listener);
     },
   },
-  // El asistente de Dyli (Claude + ElevenLabs + Whisper). Las claves se guardan cifradas en el proceso principal.
-  // Cosmo le pide algo a Lyra (lyraBridge.cjs)
-  lyra: {
-    onAsk: (fn) => {
-      const l = (_e, id, text) => fn(id, text);
-      ipcRenderer.on('lyra:ask', l);
-      return () => ipcRenderer.removeListener('lyra:ask', l);
-    },
-    answer: (id, text) => ipcRenderer.send('lyra:answer', id, text),
-  },
+  // Lyra, la asistente (Claude + ElevenLabs + Whisper). Las claves se guardan cifradas en el proceso principal.
   assistant: {
     status: () => ipcRenderer.invoke('assistant:status'),
     setKeys: (patch) => ipcRenderer.invoke('assistant:set-keys', patch),

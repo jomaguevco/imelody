@@ -808,7 +808,7 @@ export function createOrbGL(canvas: HTMLCanvasElement, blocking = false, opts: {
     if (pr.state !== 'pending') return pr.state === 'ok';
     if (par && !block && !gl!.getProgramParameter(pr.prog, par.COMPLETION_STATUS_KHR)) return false;
     if (!gl!.getProgramParameter(pr.prog, gl!.LINK_STATUS)) {
-      console.warn('Dyli orbe:', gl!.getShaderInfoLog(pr.fs), gl!.getProgramInfoLog(pr.prog));
+      console.warn('Lyra orbe:', gl!.getShaderInfoLog(pr.fs), gl!.getProgramInfoLog(pr.prog));
       pr.state = 'failed';
       return false;
     }

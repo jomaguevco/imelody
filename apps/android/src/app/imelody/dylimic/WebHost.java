@@ -134,7 +134,7 @@ final class WebHost {
 
         @Override
         public boolean onConsoleMessage(ConsoleMessage m) {
-            Log.d("iMelodyWeb", "[Dyli] " + m.messageLevel() + " " + m.message() + " (" + m.sourceId().replace(ORIGIN, "") + ":" + m.lineNumber() + ")");
+            Log.d("iMelodyWeb", "[Lyra] " + m.messageLevel() + " " + m.message() + " (" + m.sourceId().replace(ORIGIN, "") + ":" + m.lineNumber() + ")");
             return true;
         }
     }

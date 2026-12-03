@@ -84,7 +84,7 @@ public class MicActivity extends Activity {
         col.setPadding(dp(24), dp(36), dp(24), dp(24));
         col.setBackgroundColor(BG);
 
-        TextView title = text("Dyli Mic", 34, PEARL);
+        TextView title = text("Lyra Mic", 34, PEARL);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         col.addView(title);
         TextView sub = text("Tu móvil como micrófono para el karaoke de iMelody. Conéctate a la misma wifi que el PC.", 15, MUTED);

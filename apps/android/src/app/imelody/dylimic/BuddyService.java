@@ -136,15 +136,15 @@ public class BuddyService extends Service {
 
     void goForeground() {
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("dyli", "Dyli", NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel("dyli", "Lyra", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, BuddyService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, "dyli")
                 .setSmallIcon(getApplicationInfo().icon) // sin Gradle no hay clase R: el icono de la app
-                .setContentTitle("Dyli está contigo")
-                .setContentText("Tócalo para hablar con él. Puedes esconderlo desde aquí.")
+                .setContentTitle("Lyra está contigo")
+                .setContentText("Tócala para hablar con ella. Puedes esconderla desde aquí.")
                 .setContentIntent(open)
-                .addAction(new Notification.Action.Builder(null, "Esconder a Dyli", stop).build())
+                .addAction(new Notification.Action.Builder(null, "Esconder a Lyra", stop).build())
                 .setOngoing(true)
                 .build();
         boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
@@ -244,7 +244,7 @@ public class BuddyService extends Service {
                     else throw new IllegalArgumentException("No existe " + method);
                     done(id, true, r);
                 } catch (Throwable e) {
-                    Log.w("Dyli", method, e);
+                    Log.w("Lyra", method, e);
                     done(id, false, String.valueOf(e.getMessage()));
                 }
             });

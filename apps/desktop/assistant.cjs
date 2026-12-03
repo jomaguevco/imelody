@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const T = require('./tools.cjs');
 
-const { MODEL, TTS_MODEL, VOICE_SETTINGS, SYSTEM, TOOLS, VOICE_DESCRIPTIONS, VOICE_DESCRIPTION, VOICE_SAMPLE } = require('./dyliBrain.cjs');
+const { MODEL, TTS_MODEL, VOICE_SETTINGS, SYSTEM, TOOLS, VOICE_DESCRIPTIONS, VOICE_DESCRIPTION, VOICE_SAMPLE } = require('./lyraBrain.cjs');
 const ELEVEN = 'https://api.elevenlabs.io';
 
 /* ---------------- Claves (cifradas) ---------------- */
@@ -182,18 +182,14 @@ function registerAssistant() {
     const k = readKeys();
     if (!k.anthropic) return { error: 'Falta la clave de Claude (Anthropic).', kind: 'nokey' };
     const c = client(k.anthropic);
-    // Modo rápido (speed: 'fast'): el mismo modelo, hasta 2,5× más tokens por segundo (al doble de precio por
-    // token; las respuestas de Dyli son cortas). Si el modo rápido no está disponible o se agota su límite, la
-    // pregunta se repite a velocidad normal (solo si aún no se había enviado texto a la página).
-    const run = async (fast) => {
+    // Lo más barato: Claude Haiku 5.5 (lyraBrain.cjs) a esfuerzo bajo, velocidad normal, y el prompt y las
+    // herramientas en caché (cada pregunta los lee a una décima del precio).
+    const run = async () => {
       let sent = false;
-      const stream = c.beta.messages.stream({
+      const stream = c.messages.stream({
         model: MODEL,
         max_tokens: 16000,
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
         output_config: { effort: 'low' },
-        ...(fast ? { speed: 'fast' } : {}),
         system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
         tools: TOOLS,
         messages,
@@ -206,21 +202,13 @@ function registerAssistant() {
           }
         }
       } catch (err) {
-        err.dyliSent = sent;
+        err.lyraSent = sent;
         throw err;
       }
       return stream.finalMessage();
     };
     try {
-      let final;
-      try {
-        final = await run(true);
-      } catch (err) {
-        const fastIssue = Anthropic && (err instanceof Anthropic.RateLimitError || err instanceof Anthropic.BadRequestError);
-        if (!fastIssue || err.dyliSent) throw err;
-        logError('chat (modo rápido, se repite a velocidad normal)', err);
-        final = await run(false);
-      }
+      const final = await run();
       return { content: final.content, stop_reason: final.stop_reason };
     } catch (err) {
       if (Anthropic && err instanceof Anthropic.AuthenticationError) return { error: 'La clave de Claude no es válida.', kind: 'auth' };

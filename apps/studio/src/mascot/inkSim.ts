@@ -213,7 +213,7 @@ export class InkSim {
     for (const pr of Object.values(this.progs)) {
       if (par && !gl.getProgramParameter(pr.p, par.COMPLETION_STATUS_KHR)) return false;
       if (!gl.getProgramParameter(pr.p, gl.LINK_STATUS)) {
-        console.warn('Dyli tinta:', gl.getProgramInfoLog(pr.p));
+        console.warn('Lyra tinta:', gl.getProgramInfoLog(pr.p));
         (this as { ok: boolean }).ok = false;
         return false;
       }

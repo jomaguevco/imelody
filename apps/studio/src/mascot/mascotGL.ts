@@ -653,7 +653,7 @@ export function createMascotGL(canvas: HTMLCanvasElement): MascotGL | null {
     gl!.shaderSource(s, src);
     gl!.compileShader(s);
     if (!gl!.getShaderParameter(s, gl!.COMPILE_STATUS)) {
-      console.warn('Dyli 3D:', gl!.getShaderInfoLog(s));
+      console.warn('Lyra 3D:', gl!.getShaderInfoLog(s));
       return null;
     }
     return s;
@@ -666,7 +666,7 @@ export function createMascotGL(canvas: HTMLCanvasElement): MascotGL | null {
   gl.attachShader(prog, fs);
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    console.warn('Dyli 3D:', gl.getProgramInfoLog(prog));
+    console.warn('Lyra 3D:', gl.getProgramInfoLog(prog));
     return null;
   }
   gl.useProgram(prog);

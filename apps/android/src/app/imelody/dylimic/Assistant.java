@@ -38,7 +38,7 @@ import javax.crypto.spec.GCMParameterSpec;
  *   sus dependencias, así que aquí van las peticiones a mano, con los mismos parámetros que el escritorio.
  * - Voz: ElevenLabs (texto a voz, la voz diseñada para Dyli). Oído: ElevenLabs Scribe (en el PC es Whisper local).
  * - Las claves se guardan cifradas con una llave del Android Keystore; la página nunca las ve.
- * El modelo, el texto de sistema, las herramientas y la voz salen de dyli-brain.json (apps/desktop/dyliBrain.cjs).
+ * El modelo, el texto de sistema, las herramientas y la voz salen de lyra-brain.json (apps/desktop/lyraBrain.cjs).
  */
 class Assistant {
     interface Emitter {
@@ -51,7 +51,7 @@ class Assistant {
     static final String MOBILE_NOTE =
             "\n\nAhora estás en iMelody para tablet o móvil, no en el PC. Aquí no puedes oír lo que suena dentro del propio aparato: "
                     + "para analizar o reconocer música usa siempre el micrófono (source «mic»). Si te piden algo que solo existe en el PC "
-                    + "(FL Studio, la ventana de Dyli en el escritorio), dilo con sencillez.";
+                    + "(FL Studio), dilo con sencillez.";
 
     final Context ctx;
     final SharedPreferences prefs;
@@ -101,7 +101,7 @@ class Assistant {
     Assistant(Context c) throws IOException, JSONException {
         ctx = c.getApplicationContext();
         prefs = ctx.getSharedPreferences("dyli-keys", Context.MODE_PRIVATE);
-        brain = new JSONObject(readAll(ctx.getAssets().open("web/dyli-brain.json")));
+        brain = new JSONObject(readAll(ctx.getAssets().open("web/lyra-brain.json")));
     }
 
     /* ---------------- claves cifradas ---------------- */
@@ -127,7 +127,7 @@ class Assistant {
             c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, all, 0, 12));
             return new String(c.doFinal(all, 12, all.length - 12), StandardCharsets.UTF_8);
         } catch (Exception e) {
-            Log.w("Dyli", "no se pudo leer la clave " + name, e);
+            Log.w("Lyra", "no se pudo leer la clave " + name, e);
             return "";
         }
     }
@@ -175,13 +175,7 @@ class Assistant {
         if (k.isEmpty()) return new JSONObject().put("error", "Falta la clave de Claude (Anthropic).").put("kind", "nokey");
         boolean[] sent = { false };
         try {
-            try {
-                return chatOnce(k, requestId, messages, emit, true, sent);
-            } catch (HttpError e) {
-                // Modo rápido no disponible o agotado: se repite a velocidad normal si aún no salió texto.
-                if ((e.status == 429 || e.status == 400) && !sent[0]) return chatOnce(k, requestId, messages, emit, false, sent);
-                throw e;
-            }
+            return chatOnce(k, requestId, messages, emit, sent);
         } catch (HttpError e) {
             if (e.status == 401) return new JSONObject().put("error", "La clave de Claude no es válida.").put("kind", "auth");
             if (e.status == 429) return new JSONObject().put("error", "Demasiadas preguntas seguidas; espera un momento.").put("kind", "rate");
@@ -189,19 +183,17 @@ class Assistant {
         } catch (IOException e) {
             return new JSONObject().put("error", "No hay conexión con Claude.").put("kind", "net");
         } catch (Exception e) {
-            Log.w("Dyli", "chat", e);
+            Log.w("Lyra", "chat", e);
             return new JSONObject().put("error", clip(String.valueOf(e.getMessage()), 200)).put("kind", "other");
         }
     }
 
-    JSONObject chatOnce(String apiKey, int requestId, JSONArray messages, Emitter emit, boolean fast, boolean[] sent) throws Exception {
+    JSONObject chatOnce(String apiKey, int requestId, JSONArray messages, Emitter emit, boolean[] sent) throws Exception {
         JSONObject body = new JSONObject();
         body.put("model", brain.getString("MODEL"));
         body.put("max_tokens", 16000);
         body.put("stream", true);
-        body.put("fallbacks", "default"); // si Claude declina, el servidor lo reintenta con otro modelo
         body.put("output_config", new JSONObject().put("effort", "low"));
-        if (fast) body.put("speed", "fast");
         body.put("system", new JSONArray().put(new JSONObject().put("type", "text").put("text", brain.getString("SYSTEM") + MOBILE_NOTE)
                 .put("cache_control", new JSONObject().put("type", "ephemeral"))));
         body.put("tools", brain.getJSONArray("TOOLS"));
@@ -210,7 +202,6 @@ class Assistant {
         HttpURLConnection c = open(ANTHROPIC, "POST");
         c.setRequestProperty("x-api-key", apiKey);
         c.setRequestProperty("anthropic-version", "2023-06-01");
-        c.setRequestProperty("anthropic-beta", "server-side-fallback-2026-07-01");
         c.setRequestProperty("content-type", "application/json");
         c.setRequestProperty("accept", "text/event-stream");
         send(c, body.toString().getBytes(StandardCharsets.UTF_8));
@@ -339,7 +330,7 @@ class Assistant {
             emit.emit("assistant:audio-end", new JSONArray().put(reqId));
             return true;
         } catch (Exception e) {
-            Log.w("Dyli", "speak-stream", e);
+            Log.w("Lyra", "speak-stream", e);
             emit.emit("assistant:audio-end", new JSONArray().put(reqId));
             return false;
         }
@@ -393,7 +384,7 @@ class Assistant {
 
     boolean saveVoice(String generatedId) throws Exception {
         String k = needEleven();
-        byte[] body = new JSONObject().put("voice_name", "Dyli (iMelody)").put("voice_description", brain.getString("VOICE_DESCRIPTION"))
+        byte[] body = new JSONObject().put("voice_name", "Lyra (iMelody)").put("voice_description", brain.getString("VOICE_DESCRIPTION"))
                 .put("generated_voice_id", generatedId).toString().getBytes(StandardCharsets.UTF_8);
         JSONObject data = json(eleven(k, "/v1/text-to-voice", "POST", body));
         String id = data.optString("voice_id", "");
@@ -407,7 +398,7 @@ class Assistant {
     String transcribe(byte[] wav) throws Exception {
         if (wav == null || wav.length < 1000) return "";
         String k = secret("eleven");
-        if (k.isEmpty()) throw new IOException("Para que Dyli te oiga en la tablet hace falta la clave de ElevenLabs.");
+        if (k.isEmpty()) throw new IOException("Para que Lyra te oiga en la tablet hace falta la clave de ElevenLabs.");
         String[] models = { "scribe_v2", "scribe_v1" };
         HttpError last = null;
         for (String model : models) {

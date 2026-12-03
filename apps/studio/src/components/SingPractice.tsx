@@ -2112,7 +2112,7 @@ export function SingPractice({
                 <b>Misma wifi.</b> El móvil tiene que estar en la misma red que este PC.
               </li>
               <li>
-                <b>Escanea el código</b> con la cámara (iPhone o Android). Se abre «Dyli Mic» con la sala ya puesta.
+                <b>Escanea el código</b> con la cámara (iPhone o Android). Se abre «Lyra Mic» con la sala ya puesta.
               </li>
               <li>
                 <b>Si sale «La conexión no es privada»</b>: es normal, el certificado es el de tu propio PC. En iPhone toca{' '}
@@ -2127,7 +2127,7 @@ export function SingPractice({
                 ¿Sin cámara? Escribe <b className="phone-url">{phoneUrl?.replace(/\/\?.*$/, '')}</b>
               </span>
               <span>
-                App Android «Dyli Mic» · código <b className="phone-code-big">{phoneRoom.code}</b>
+                App Android «Lyra Mic» · código <b className="phone-code-big">{phoneRoom.code}</b>
               </span>
             </div>
           </div>

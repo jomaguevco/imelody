@@ -211,7 +211,7 @@ function webCert() {
     const r = require('child_process').spawnSync(
       exe,
       [
-        'req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-nodes', '-keyout', key, '-out', cert, '-days', '397', '-subj', '/CN=iMelody Dyli Mic',
+        'req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-nodes', '-keyout', key, '-out', cert, '-days', '397', '-subj', '/CN=iMelody Lyra Mic',
         '-addext', `subjectAltName=${san}`,
         '-addext', 'extendedKeyUsage=serverAuth',
         '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment',

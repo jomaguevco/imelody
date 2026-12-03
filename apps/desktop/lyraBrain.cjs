@@ -1,6 +1,9 @@
-// Lo que Dyli es (su modelo, su forma de hablar, sus herramientas y su voz), compartido por el escritorio
-// (assistant.cjs) y la app de Android, que lo recibe como dyli-brain.json al compilar (apps/android/build.ps1).
-const MODEL = 'claude-opus-5-5';
+// Lo que Lyra es (su modelo, su forma de hablar, sus herramientas y su voz), compartido por el escritorio
+// (assistant.cjs y la versión en Rust, vía apps/desktop-rs/scripts/cerebro.cjs) y la app de Android, que lo
+// recibe como lyra-brain.json al compilar (apps/android/build.ps1).
+// Modelo: Claude Haiku 5.5, el más barato ($0,10 entrada / $0,50 salida por millón de tokens; leer el prompt
+// en caché, $0,01). Las preguntas a Lyra son cortas y sencillas: no hace falta un modelo mayor ni modo rápido.
+const MODEL = 'claude-haiku-5-5';
 const TTS_MODEL = 'eleven_v4_turbo';
 const VOICE_SETTINGS = { stability: 0.42, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true, speed: 1.04 };
 

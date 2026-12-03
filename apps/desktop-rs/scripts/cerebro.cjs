@@ -1,8 +1,8 @@
-// Copia el cerebro de Lyra (apps/desktop/dyliBrain.cjs: modelo, prompt y herramientas) a JSON para la
-// versión en Rust. Una sola fuente: si cambias dyliBrain.cjs, vuelve a correr `npm run cerebro`.
+// Copia el cerebro de Lyra (apps/desktop/lyraBrain.cjs: modelo, prompt y herramientas) a JSON para la
+// versión en Rust. Una sola fuente: si cambias lyraBrain.cjs, vuelve a correr `npm run cerebro`.
 const fs = require('fs');
 const path = require('path');
-const B = require('../../desktop/dyliBrain.cjs');
+const B = require('../../desktop/lyraBrain.cjs');
 const out = path.join(__dirname, '..', 'src-tauri', 'src', 'cerebro.json');
 fs.writeFileSync(out, JSON.stringify(
     {

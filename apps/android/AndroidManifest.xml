@@ -59,7 +59,7 @@
             android:foregroundServiceType="microphone|specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Mascota-asistente flotante (Dyli) que acompaña al usuario fuera de la app" />
+                android:value="Asistente flotante (Lyra) que acompaña al usuario fuera de la app" />
         </service>
     </application>
 </manifest>

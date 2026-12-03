@@ -22,10 +22,10 @@ if ($viteFailed) { throw 'vite build' }
 Copy-Item "$here\web\mobile-bridge.js" "$out\assets\web\mobile-bridge.js"
 Copy-Item "$here\web\mobile-touch.js" "$out\assets\web\mobile-touch.js"
 # Lo que Dyli es (modelo, texto de sistema, herramientas, voz): el mismo modulo que usa el escritorio
-$brain = (Resolve-Path (Join-Path $here '..\desktop\dyliBrain.cjs')).Path.Replace('\', '/')
-$dest = "$out\assets\web\dyli-brain.json".Replace('\', '/')
+$brain = (Resolve-Path (Join-Path $here '..\desktop\lyraBrain.cjs')).Path.Replace('\', '/')
+$dest = "$out\assets\web\lyra-brain.json".Replace('\', '/')
 & node -e "require('fs').writeFileSync('$dest', JSON.stringify(require('$brain')), 'utf8')"
-if ($LASTEXITCODE) { throw 'dyli-brain.json' }
+if ($LASTEXITCODE) { throw 'lyra-brain.json' }
 
 # 1. Recursos (+ assets)
 & "$bt\aapt2.exe" compile --dir "$here\res" -o "$out\res.zip"

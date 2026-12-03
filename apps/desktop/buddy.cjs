@@ -64,12 +64,12 @@ function makeTray() {
   if (tray) return;
   const icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.png')).resize({ width: 16, height: 16 });
   tray = new Tray(icon);
-  tray.setToolTip('Dyli · iMelody');
+  tray.setToolTip('Lyra · iMelody');
   tray.on('click', () => win && win.showInactive());
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Abrir iMelody', click: () => hooks.openApp() },
-      { label: 'Guardar a Dyli', click: () => closeBuddy() },
+      { label: 'Guardar a Lyra', click: () => closeBuddy() },
       { type: 'separator' },
       { label: 'Salir', click: () => app.quit() },
     ]),
@@ -86,8 +86,7 @@ function layerBounds() {
   return layerDisplay().bounds;
 }
 function openBuddy() {
-  // 19-nov: Lyra (antes Dyli) vive SOLO dentro de iMelody; el escritorio es de Cosmo (otro programa). Esta capa ya no
-  // se abre nunca, la pida quien la pida.
+  // Lyra vive SOLO dentro de iMelody: esta capa del escritorio ya no se abre nunca, la pida quien la pida.
   if (NO_DESK_LAYER) return;
   if (win && !win.isDestroyed()) {
     win.showInactive();
@@ -110,7 +109,7 @@ function openBuddy() {
     skipTaskbar: true,
     alwaysOnTop: true,
     show: false,
-    title: 'Dyli',
+    title: 'Lyra',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: {
       contextIsolation: true,
