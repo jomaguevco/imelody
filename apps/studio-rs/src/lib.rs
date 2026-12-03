@@ -3,6 +3,8 @@
 mod app;
 mod isla;
 mod js;
+mod secciones;
+mod servicios;
 
 use wasm_bindgen::prelude::*;
 

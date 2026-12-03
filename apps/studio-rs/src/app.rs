@@ -461,7 +461,7 @@ pub fn App() -> impl IntoView {
                         </div>
                         {move || {
                             let t = tab.get();
-                            seccion(&t, Secciones { tab, mi_inst, tempo, set_tempo, clave_js: Box::new(clave_js), al_elegir_clave: Box::new(al_elegir_clave), error: Box::new(error),
+                            seccion(&t, Secciones { tab, clave: clave_actual, mi_inst, tempo, set_tempo, clave_js: Box::new(clave_js), al_elegir_clave: Box::new(al_elegir_clave), error: Box::new(error),
                                 abrir_partitura: Box::new(abrir_partitura), abrir_explorar: Box::new(abrir_explorar), video_req, explore_req })
                         }}
 
@@ -488,6 +488,7 @@ fn sonidos() -> Vec<(String, String)> {
 
 struct Secciones {
     tab: RwSignal<String>,
+    clave: Memo<Key>,
     mi_inst: RwSignal<String>,
     tempo: ReadSignal<f64>,
     set_tempo: WriteSignal<f64>,
@@ -503,7 +504,7 @@ struct Secciones {
 /// Las secciones que se montan solo mientras están abiertas.
 fn seccion(t: &str, s: Secciones) -> AnyView {
     let _ = s.set_tempo;
-    let Secciones { tab, mi_inst, tempo, clave_js, al_elegir_clave, error, abrir_partitura, abrir_explorar, video_req, explore_req, .. } = s;
+    let Secciones { tab, clave: clave_memo, mi_inst, tempo, clave_js, al_elegir_clave, error, abrir_partitura, abrir_explorar, video_req, explore_req, .. } = s;
     let ir = move |t: &'static str| tab.set(t.into());
     let clave_js = std::sync::Arc::new(clave_js);
     let error = std::rc::Rc::new(error);
@@ -574,7 +575,7 @@ fn seccion(t: &str, s: Secciones) -> AnyView {
             }) /> }.into_any()
         }
         "tuner" => view! { <Isla nombre="TunerPanel" fijas=p(|| js::obj(&[("active", true.into())])) /> }.into_any(),
-        "scales" => view! { <Isla nombre="ScalePanel" vivas=p(move || js::obj(&[("musicKey", clave())])) /> }.into_any(),
+        "scales" => view! { <crate::secciones::escalas::Escalas clave=clave_memo /> }.into_any(),
         "instruments" => view! { <Isla nombre="InstrumentPanel" fijas=p(move || js::obj(&[("onError", err())]))
             vivas=p(move || js::obj(&[("musicKey", clave())])) /> }.into_any(),
         "circle" => {

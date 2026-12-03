@@ -38,6 +38,7 @@ import { mascot } from './mascot/store';
 import { MY_INSTRUMENTS, SECTION_INSTRUMENT, getMyInstrument, setMyInstrument } from './myInstrument';
 import { usePlayer, stopAllPlayback, INSTRUMENT_STORAGE_KEY } from './usePlayer';
 import { getMasterVolume, setMasterVolume } from './masterVolume';
+import * as notation from '@imelody/notation';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Comp = React.ComponentType<any>;
@@ -88,6 +89,8 @@ const islas = {
   setMasterVolume,
   stopAllPlayback,
   mascotBeat: (accent: boolean) => mascot.beat(accent),
+  /** Pentagramas (VexFlow) hasta que el dibujo pase a Rust. */
+  notation,
 };
 
 declare global {
