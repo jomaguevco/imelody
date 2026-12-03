@@ -383,3 +383,6 @@ export function useMidiCc(fn: (e: CcEvent) => void): void {
 
 /** Lectura del estado sin React (para lógica puntual). */
 export const midiKeyboardState = (): MidiKeyboardState => manager.getState();
+
+/** El gestor compartido, sin React (para la interfaz en Rust: ver islands.tsx). */
+export const midiKeyboardManager = manager;
