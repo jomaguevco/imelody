@@ -68,6 +68,14 @@
       openOriginal: (id) => invoke('scores_open_original', { id: String(id) }),
       onChanged: (fn) => on('scores:changed', fn),
     },
+    // Micrófonos móviles («Lyra Mic»): la sala con código y el audio de cada móvil.
+    phonemic: {
+      open: () => invoke('phonemic_open'),
+      close: () => invoke('phonemic_close'),
+      status: () => invoke('phonemic_status'),
+      onPlayers: (fn) => on('phonemic:players', fn),
+      onAudio: (fn) => on('phonemic:audio', (player, b64) => fn(player, fromB64(b64))),
+    },
     media: {
       list: () => invoke('media_list'),
       addFile: () => invoke('media_add_file'),

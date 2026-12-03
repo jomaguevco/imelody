@@ -3,6 +3,7 @@
 mod asistente;
 mod claves;
 mod descargas;
+mod fonemic;
 mod herramientas;
 mod letras;
 mod medios;
@@ -142,6 +143,9 @@ pub fn run() {
             descargas::dl_open_search,
             descargas::dl_open_inbox,
             descargas::dl_save_text,
+            fonemic::phonemic_open,
+            fonemic::phonemic_close,
+            fonemic::phonemic_status,
             medios::media_list,
             medios::media_add_file,
             medios::media_pick_files,
