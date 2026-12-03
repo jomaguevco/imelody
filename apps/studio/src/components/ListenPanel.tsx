@@ -37,7 +37,10 @@ import {
   recommendedFrameSize,
   romansFromProgression,
   spellPitchClass,
-  suggestNextChords,
+  chordFunction,
+  explainNextChords,
+  FUNCTION_LABEL,
+  type NextEffect,
   type Progression,
 } from '@imelody/core';
 import {
@@ -93,6 +96,14 @@ const TRUST_TEXT: Record<ChordTrust, string> = {
 };
 
 const EMPTY_VIEW: LiveView = { peakDb: -120, channel: 0, channelPeaksDb: [], note: null, trust: null, saved: false, lowestNote: null, notes: [], chord: null, alternatives: [], heard: [], confirming: 0 };
+
+const EFFECT_LABEL: Record<NextEffect, string> = {
+  resolve: 'Resuelve',
+  tension: 'Tensión',
+  surprise: 'Sorpresa',
+  open: 'Abre',
+  return: 'Vuelve a la tonalidad',
+};
 
 const CADENCE_LABEL: Record<string, string> = {
   authentic: 'Termina con fuerza: cadencia auténtica (V–I).',
@@ -651,13 +662,15 @@ export function ListenPanel({
   const cadence = useMemo(() => detectCadence(progression), [progression]);
   const suggestions = useMemo(() => {
     const seen = new Set<string>();
-    return suggestNextChords(progression).filter((c) => {
-      const k = chordKey(c);
+    return explainNextChords(progression).filter((s) => {
+      const k = chordKey(s.chord);
       if (seen.has(k)) return false;
       seen.add(k);
       return true;
     });
   }, [progression]);
+  const lastChord = chords[chords.length - 1] ?? null;
+  const lastRoman = progression.romans[progression.romans.length - 1] ?? '';
 
   const secondsPerChord = (60 / tempo) * beats;
 
@@ -719,6 +732,14 @@ export function ListenPanel({
   const hearChord = (c: Chord) => {
     player.stop();
     player.playChord(c, 1.2).catch((e) => onError?.(e instanceof Error ? e.message : String(e)));
+  };
+  /** Tu último acorde y el sugerido, seguidos: para oír el paso, no solo el acorde. */
+  const hearStep = (c: Chord) => {
+    if (!lastChord) return hearChord(c);
+    player.stop();
+    player
+      .playProgression({ key: activeKey, chords: [lastChord, c], romans: [] }, 1)
+      .catch((e) => onError?.(e instanceof Error ? e.message : String(e)));
   };
   const hearAll = () => {
     if (chords.length === 0) return;
@@ -1194,14 +1215,26 @@ export function ListenPanel({
       {/* Paso 4: cómo seguir */}
       {suggestions.length > 0 && !isDrums && (
         <div className="card" style={{ marginTop: 14 }}>
-          <h3 style={{ marginTop: 0 }}>{chords.length ? '¿Sin ideas? Prueba a seguir con…' : '¿No sabes por dónde empezar? Prueba con…'}</h3>
+          <h3 style={{ marginTop: 0 }}>{chords.length ? '¿Qué acorde sigue?' : '¿No sabes por dónde empezar? Prueba con…'}</h3>
+          {lastChord && (
+            <p className="muted" style={{ fontSize: 13, marginTop: -4 }}>
+              Estás en <strong>{chordSymbol(lastChord)}</strong>{lastRoman ? ` (${lastRoman})` : ''}: {FUNCTION_LABEL[chordFunction(activeKey, lastChord)]}.
+            </p>
+          )}
           <div className="listen-suggestions">
-            {suggestions.map((c) => (
+            {suggestions.map(({ chord: c, roman, effect, reason }) => (
               <div className="listen-suggestion" key={chordKey(c)}>
-                <strong>{chordSymbol(c)}</strong>
+                <strong>{chordSymbol(c)} <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>{roman}</span></strong>
+                <span className={`next-effect next-${effect}`}>{EFFECT_LABEL[effect]}</span>
                 {diagramOf(c)}
+                <p className="next-reason">{reason}</p>
                 <div className="row" style={{ justifyContent: 'center', gap: 6 }}>
                   <button className="btn ghost small" onClick={() => hearChord(c)} aria-label={`Escuchar ${chordSymbol(c)}`}>▶</button>
+                  {lastChord && (
+                    <button className="btn ghost small" onClick={() => hearStep(c)} aria-label={`Escuchar ${chordSymbol(lastChord)} → ${chordSymbol(c)}`}>
+                      ▶ {chordSymbol(lastChord)} → {chordSymbol(c)}
+                    </button>
+                  )}
                   <button className="btn ghost small" onClick={() => setStudy({ chord: c, index: null })} aria-label={`Practicar ${chordSymbol(c)}`}>Practicar</button>
                   <button className="btn small" onClick={() => addChord(c)} aria-label={`Añadir ${chordSymbol(c)}`}>＋</button>
                 </div>

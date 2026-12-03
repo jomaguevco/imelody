@@ -6,7 +6,7 @@
 import { type Chord } from './chord.js';
 import { type Key, keyToString, relativeKey } from './key.js';
 import { progressionFromRomans, chordFromRoman } from './roman-numeral.js';
-import { chordFunction } from './harmony.js';
+import { chordFunction, type TonalFunction } from './harmony.js';
 
 export type Mood =
   | 'happy'
@@ -262,36 +262,104 @@ export function detectCadence(p: Progression): Cadence {
   return 'none';
 }
 
+/** Qué produce el paso al acorde sugerido. */
+export type NextEffect = 'resolve' | 'tension' | 'surprise' | 'open' | 'return';
+
+export interface NextChordSuggestion {
+  chord: Chord;
+  /** Cifrado romano en la tonalidad (I, V7, bVI…). */
+  roman: string;
+  effect: NextEffect;
+  /** Por qué funciona, en una frase. */
+  reason: string;
+}
+
+type Rule = [roman: string, effect: NextEffect, reason: string];
+type FnOrEmpty = TonalFunction | 'empty';
+
+/**
+ * Qué puede seguir según la función del último acorde (tónica, subdominante,
+ * dominante o fuera de la tonalidad). Mismo orden que antes: lo más habitual primero.
+ */
+const NEXT_RULES: Record<'major' | 'minor', Record<FnOrEmpty, Rule[]>> = {
+  major: {
+    empty: [['I', 'open', 'Empieza en la tónica: deja clara la tonalidad desde el primer acorde.']],
+    dominant: [
+      ['I', 'resolve', 'La dominante pide volver a la tónica: resuelve y suena a final (cadencia auténtica).'],
+      ['vi', 'surprise', 'Cadencia rota: en lugar de la tónica va al vi, que comparte dos notas con ella. Sorprende y suena más melancólico.'],
+      ['IV', 'open', 'Retrocede a la subdominante: alarga la tensión sin cerrar, muy usado en rock.'],
+    ],
+    subdominant: [
+      ['V', 'tension', 'De la subdominante a la dominante: crea la tensión que pide volver a la tónica.'],
+      ['V7', 'tension', 'Lo mismo con séptima: más tensión, y la vuelta a la tónica suena más fuerte.'],
+      ['I', 'resolve', 'Cadencia plagal (el «amén»): cierra de forma suave, sin pasar por la dominante.'],
+    ],
+    tonic: [
+      ['IV', 'open', 'Sale de la tónica hacia la subdominante: el movimiento más natural para empezar a moverse.'],
+      ['V', 'tension', 'Va directo a la dominante: tensión inmediata que querrá volver.'],
+      ['vi', 'open', 'El relativo menor: mismas notas casi, pero un color más triste.'],
+      ['ii', 'open', 'Subdominante suave: abre el camino ii → V → I, típico del jazz y del pop.'],
+    ],
+    other: [
+      ['V', 'return', 'Tu último acorde está fuera de la tonalidad: la dominante te devuelve a ella.'],
+      ['I', 'return', 'Vuelve directo a la tónica para que el oído se ubique otra vez.'],
+    ],
+  },
+  minor: {
+    empty: [['i', 'open', 'Empieza en la tónica menor: deja clara la tonalidad desde el primer acorde.']],
+    dominant: [
+      ['i', 'resolve', 'La dominante pide volver a la tónica: resuelve y suena a final.'],
+      ['bVI', 'surprise', 'Cadencia rota: en lugar de la tónica va al bVI. Sorprende y suena épico.'],
+      ['iv', 'open', 'Retrocede a la subdominante: alarga la tensión sin cerrar.'],
+    ],
+    subdominant: [
+      ['V', 'tension', 'De la subdominante a la dominante (mayor, con la sensible): tensión que pide la tónica.'],
+      ['V7', 'tension', 'Lo mismo con séptima: más tensión, la vuelta a la tónica suena más fuerte.'],
+      ['i', 'resolve', 'Cadencia plagal: cierra de forma suave, sin pasar por la dominante.'],
+    ],
+    tonic: [
+      ['iv', 'open', 'Sale de la tónica hacia la subdominante menor: oscuro y natural.'],
+      ['V', 'tension', 'Va directo a la dominante: tensión inmediata que querrá volver.'],
+      ['bVI', 'open', 'Sube al bVI: abre el sonido, típico de baladas y música épica.'],
+      ['bVII', 'open', 'Baja al bVII: suena modal y a rock, sin la tensión de la dominante.'],
+    ],
+    other: [
+      ['V', 'return', 'Tu último acorde está fuera de la tonalidad: la dominante te devuelve a ella.'],
+      ['i', 'return', 'Vuelve directo a la tónica para que el oído se ubique otra vez.'],
+    ],
+  },
+};
+
+/** Nombre en castellano de cada función, para explicar dónde estás. */
+export const FUNCTION_LABEL: Record<TonalFunction, string> = {
+  tonic: 'tónica (reposo)',
+  subdominant: 'subdominante (se aleja del reposo)',
+  dominant: 'dominante (tensión que pide resolver)',
+  other: 'fuera de la tonalidad',
+};
+
+/**
+ * Acordes que pueden seguir, con el porqué de cada uno. Reglas funcionales
+ * simples (la dominante tiende a la tónica, etc.), sin azar: la misma
+ * progresión da siempre las mismas sugerencias.
+ */
+export function explainNextChords(p: Progression): NextChordSuggestion[] {
+  const last = p.chords[p.chords.length - 1];
+  const fn: FnOrEmpty = last ? chordFunction(p.key, last) : 'empty';
+  const out: NextChordSuggestion[] = [];
+  for (const [roman, effect, reason] of NEXT_RULES[p.key.mode][fn]) {
+    const chord = chordFromRoman(p.key, roman);
+    if (chord) out.push({ chord, roman, effect, reason });
+  }
+  return out;
+}
+
 /**
  * Sugiere posibles acordes siguientes a partir del último acorde, usando reglas
  * funcionales simples (la dominante tiende a la tónica, etc.).
  */
 export function suggestNextChords(p: Progression): Chord[] {
-  if (p.chords.length === 0) {
-    const tonic = chordFromRoman(p.key, p.key.mode === 'major' ? 'I' : 'i');
-    return tonic ? [tonic] : [];
-  }
-  const last = p.chords[p.chords.length - 1]!;
-  const fn = chordFunction(p.key, last);
-  const want: string[] =
-    fn === 'dominant'
-      ? p.key.mode === 'major'
-        ? ['I', 'vi', 'IV']
-        : ['i', 'bVI', 'iv']
-      : fn === 'subdominant'
-        ? p.key.mode === 'major'
-          ? ['V', 'V7', 'I']
-          : ['V', 'V7', 'i']
-        : fn === 'tonic'
-          ? p.key.mode === 'major'
-            ? ['IV', 'V', 'vi', 'ii']
-            : ['iv', 'V', 'bVI', 'bVII']
-          : p.key.mode === 'major'
-            ? ['V', 'I']
-            : ['V', 'i'];
-  return want
-    .map((r) => chordFromRoman(p.key, r))
-    .filter((c): c is Chord => c !== null);
+  return explainNextChords(p).map((s) => s.chord);
 }
 
 export function progressionToString(p: Progression): string {

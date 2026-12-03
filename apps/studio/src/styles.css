@@ -672,6 +672,14 @@ textarea { resize: vertical; line-height: 1.5; }
 
 .listen-suggestions { display: flex; flex-wrap: wrap; gap: 14px; }
 .listen-suggestion { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 18px; }
+.listen-suggestion { max-width: 240px; }
+.next-reason { font-size: 13px; line-height: 1.4; text-align: center; margin: 0; opacity: .85; }
+.next-effect { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; }
+.next-resolve { color: #2e9e6a; }
+.next-tension { color: #d9822b; }
+.next-surprise { color: #9b59d0; }
+.next-open { color: #3a8dde; }
+.next-return { color: #8a8f98; }
 .listen-drag { cursor: grab; }
 .listen-drag:active { cursor: grabbing; }
 
