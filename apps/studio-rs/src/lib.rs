@@ -1,6 +1,7 @@
 //! Interfaz de iMelody en Rust (Leptos, se compila a WASM). Las secciones que aún no están portadas se montan
 //! como islas de React (apps/studio/src/islands.tsx); cada una que se porta pasa a ser un componente de aquí.
 mod app;
+mod ctx;
 mod isla;
 mod js;
 mod secciones;

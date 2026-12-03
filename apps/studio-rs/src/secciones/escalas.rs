@@ -1,16 +1,18 @@
 //! «Escalas y acordes» (port de apps/studio/src/components/ScalePanel.tsx).
 use imelody_core::theory::chord::{chord_label, chord_symbol};
-use imelody_core::theory::key::{diatonic_chords, Key, Mode};
+use imelody_core::theory::key::{diatonic_chords, Mode};
 use imelody_core::theory::note::{chroma, note_to_string, Note};
 use imelody_core::theory::roman::roman_numeral_of;
 use imelody_core::theory::scale::{list_scale_types, scale, scale_to_string};
 use leptos::html;
 use leptos::prelude::*;
 
+use crate::ctx::Ctx;
 use crate::servicios::{pentagrama, reproductor};
 
 #[component]
-pub fn Escalas(clave: Memo<Key>) -> impl IntoView {
+pub fn Escalas(ctx: Ctx) -> impl IntoView {
+    let clave = ctx.clave;
     let tipo = RwSignal::new(if clave.get_untracked().mode == Mode::Major { "major".to_string() } else { "minor".to_string() });
     let septimas = RwSignal::new(false);
     let pentagrama_ref = NodeRef::<html::Div>::new();
