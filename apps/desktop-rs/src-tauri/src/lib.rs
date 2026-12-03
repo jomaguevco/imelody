@@ -37,7 +37,9 @@ const ARGS_NAVEGADOR: &str = "--autoplay-policy=no-user-gesture-required \
 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,WebRtcAllowInputVolumeAdjustment";
 
 fn abrir_ventana(app: &tauri::AppHandle) -> tauri::Result<()> {
-    let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    // La interfaz en Rust (rs.html, apps/studio-rs); IMELODY_UI=react abre la de React entera (index.html).
+    let pagina = if std::env::var("IMELODY_UI").is_ok_and(|v| v == "react") { "index.html" } else { "rs.html" };
+    let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(pagina.into()))
         .title("iMelody")
         .inner_size(1280.0, 860.0)
         .min_inner_size(900.0, 600.0)

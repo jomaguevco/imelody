@@ -7,4 +7,6 @@ export default defineConfig({
   // (necesario en el empaquetado de escritorio con Electron).
   base: './',
   server: { port: 5173, open: true },
+  // index.html: la app React completa; rs.html: la app en Rust (apps/studio-rs) con las islas que faltan.
+  build: { rollupOptions: { input: { index: 'index.html', rs: 'rs.html' } } },
 });
