@@ -19,7 +19,7 @@ export default (C) => {
   const notas = [];
   for (const l of LET) for (const a of [-2, -1, 0, 1, 2]) notas.push({ letter: l, accidental: a });
   const alturas = notas.flatMap((n, i) => [{ ...n, octave: (i % 7) - 1 }, { ...n, octave: 4 }]);
-  const textos = ['C', 'c#4', 'Gb', 'Bbb', 'A♯5', 'E𝄫2', 'Fx', 'F##-1', ' D3 ', 'H', 'C#b', '', 'Cb10', 'bb', 'G♭♭'];
+  const textos = ['C', 'c#4', 'Gb', 'Bbb', 'A♯5', 'E𝄫2', 'Fx', 'F##-1', ' D3 ', 'H', 'C#b', '', 'Cb10', 'bb', 'G♭♭', '\u0085C4', '﻿D '];
   const ivTextos = ['P5', 'M3', 'm7', 'A4', 'd5', 'P8', 'M9', '-m3', 'AA2', 'dd7', 'M5', 'P3', 'm13', 'P15', 'x'];
   const calidades = ['P', 'M', 'm', 'A', 'd', 'AA', 'dd'];
   const ivs = [];
@@ -109,7 +109,7 @@ export default (C) => {
   add('withBass', acordes[1], notas[9]);
   add('chordSymbol', C.withBass(acordes[1], notas[9]));
   add('chordSymbol', C.withBass(acordes[1], acordes[1].root));
-  const cifrados = ['C', 'Cmaj7', 'F#m7b5', 'Bb13', 'G/B', 'Dm/F', 'Eb°7', 'Asus', 'C5', 'Am(add9)', 'xyz', 'H7', 'cm', 'C/', ' A7 ', 'Db△7', 'E-7', 'G+', 'Gbb', 'C/e', 'F♯ø', 'Bbm9'];
+  const cifrados = ['C', 'Cmaj7', 'F#m7b5', 'Bb13', 'G/B', 'Dm/F', 'Eb°7', 'Asus', 'C5', 'Am(add9)', 'xyz', 'H7', 'cm', 'C/', ' A7 ', 'Db△7', 'E-7', 'G+', 'Gbb', 'C/e', 'F♯ø', 'Bbm9', '\u0085C', 'G7 '];
   for (const s of cifrados) add('parseChordSymbol', s);
   const grupos = [
     ['C', 'E', 'G'], ['A', 'C', 'E'], ['C', 'E', 'G', 'A'], ['G', 'B', 'D', 'F'], ['C', 'F', 'G'], ['D', 'F', 'Ab', 'B'],

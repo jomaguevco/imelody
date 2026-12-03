@@ -110,7 +110,12 @@ static NOTE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([A-Ga-g])(#
 
 /// Trim de JavaScript (espacios Unicode y BOM).
 pub fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+    s.trim_matches(js_space)
+}
+
+/// Espacio para `trim` y `\s` de JS: el de Unicode más BOM, sin U+0085 (que JS no cuenta).
+pub fn js_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
 }
 
 /// parseInt de JavaScript para un texto que ya es `-?\d+`.
