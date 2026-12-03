@@ -9,7 +9,9 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: un objeto JSON conserva el orden de sus claves como en JS (drumHits recorre
+# Object.keys(hits) en orden de inserción; serializeSong escribe las claves en el orden de TS).
+serde_json = { version = "1", features = ["preserve_order"] }
 regex = "1"
 wasm-bindgen = { version = "0.2", optional = true }
 
