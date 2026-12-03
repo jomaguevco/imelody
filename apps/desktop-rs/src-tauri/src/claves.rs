@@ -189,7 +189,7 @@ mod dpapi {
             };
             r.map_err(|e| format!("DPAPI: {e}"))?;
             let v = std::slice::from_raw_parts(salida.pbData, salida.cbData as usize).to_vec();
-            let _ = LocalFree(HLOCAL(salida.pbData as _));
+            let _ = LocalFree(Some(HLOCAL(salida.pbData as _)));
             Ok(v)
         }
     }

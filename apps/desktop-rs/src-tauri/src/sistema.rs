@@ -198,11 +198,91 @@ pub fn open_sound_settings() {
     let _ = Command::new("control").arg("mmsys.cpl,,1").spawn();
 }
 
-/// Arrastrar el MIDI a FL Studio: llega en la siguiente etapa (arrastre nativo de Windows).
+/// Arrastrar un MIDI exportado desde la app directamente a FL Studio (u otro programa). Solo archivos .mid de
+/// Documentos/iMelody, como en Electron. Lo llama el `dragstart` de la página con el botón aún pulsado.
 #[tauri::command]
-pub fn midi_drag(path: String) -> Result<(), String> {
-    let _ = path;
-    Err("arrastre nativo pendiente en la versión en Rust".into())
+pub fn midi_drag(app: AppHandle, window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+    // Una ruta de red se rechaza antes de tocar el disco: resolverla podría colgar la ventana.
+    if path.starts_with(r"\\") || path.starts_with("//") {
+        return Err("Ese archivo no se puede arrastrar.".into());
+    }
+    let base = std::fs::canonicalize(documentos(&app)).map_err(|e| e.to_string())?;
+    let real = std::fs::canonicalize(&path).map_err(|_| "No encontré el MIDI.".to_string())?;
+    let es_mid = real.extension().is_some_and(|e| e.eq_ignore_ascii_case("mid"));
+    if !real.starts_with(&base) || real == base || !es_mid || !real.is_file() {
+        return Err("Ese archivo no se puede arrastrar.".into());
+    }
+    #[cfg(windows)]
+    {
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        // El arrastre de Windows (OLE) tiene que empezar en el hilo de la ventana.
+        app.run_on_main_thread(move || arrastre::arrastrar(hwnd, &real)).map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+    Ok(())
+}
+
+/// El objeto de datos lo hace el propio Explorador para ese archivo. El origen del arrastre es nuestro y mira
+/// el estado físico del botón: si ya no está pulsado, el arrastre ni empieza; al soltarlo, siempre termina
+/// (la app nunca queda esperando un arrastre que no existe).
+/// canonicalize da «\\?\C:\…», que el Explorador no entiende: se quita ese prefijo (no en rutas de red).
+fn sin_prefijo_largo(ruta: &str) -> &str {
+    ruta.strip_prefix(r"\\?\").filter(|r| !r.starts_with("UNC")).unwrap_or(ruta)
+}
+
+#[cfg(windows)]
+mod arrastre {
+    use std::path::Path;
+    use windows::core::{implement, HRESULT, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, HWND, S_OK};
+    use windows::core::BOOL;
+    use windows::Win32::System::Com::{IBindCtx, IDataObject};
+    use windows::Win32::System::Ole::{
+        IDropSource, IDropSource_Impl, DROPEFFECT, DROPEFFECT_COPY,
+    };
+    use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName, SHDoDragDrop};
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+
+    fn boton_pulsado() -> bool {
+        // Con los botones intercambiados (zurdos), el principal es el derecho.
+        let vk = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        unsafe { GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000 != 0 }
+    }
+
+    #[implement(IDropSource)]
+    struct Origen;
+
+    impl IDropSource_Impl for Origen_Impl {
+        fn QueryContinueDrag(&self, escape: BOOL, _teclas: MODIFIERKEYS_FLAGS) -> HRESULT {
+            if escape.as_bool() {
+                DRAGDROP_S_CANCEL
+            } else if !boton_pulsado() {
+                DRAGDROP_S_DROP
+            } else {
+                S_OK
+            }
+        }
+        fn GiveFeedback(&self, _efecto: DROPEFFECT) -> HRESULT {
+            DRAGDROP_S_USEDEFAULTCURSORS
+        }
+    }
+
+    pub fn arrastrar(hwnd: isize, ruta: &Path) {
+        if !boton_pulsado() {
+            return;
+        }
+        let texto = ruta.to_string_lossy();
+        let ancho = HSTRING::from(super::sin_prefijo_largo(&texto));
+        unsafe {
+            let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(ancho.as_ptr()), None::<&IBindCtx>) else { return };
+            let Ok(datos) = item.BindToHandler::<_, IDataObject>(None, &BHID_DataObject) else { return };
+            let origen: IDropSource = Origen.into();
+            let _ = SHDoDragDrop(Some(HWND(hwnd as *mut _)), &datos, &origen, DROPEFFECT_COPY);
+        }
+    }
 }
 
 #[tauri::command]
@@ -213,6 +293,13 @@ pub fn set_zoom(window: tauri::WebviewWindow, factor: f64) -> Result<(), String>
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn rutas_para_el_explorador() {
+        assert_eq!(sin_prefijo_largo(r"\\?\C:\Users\a\iMelody\x.mid"), r"C:\Users\a\iMelody\x.mid");
+        assert_eq!(sin_prefijo_largo(r"C:\x.mid"), r"C:\x.mid");
+        assert_eq!(sin_prefijo_largo(r"\\?\UNC\srv\x.mid"), r"\\?\UNC\srv\x.mid");
+    }
 
     #[test]
     fn nombres_seguros_como_en_electron() {
