@@ -1,10 +1,13 @@
 //! Funciones del grupo «score» por su nombre en TS (ver PORTING.md).
 //! Las que en TS devuelven o reciben funciones van con un envoltorio (`extra` de paridad/casos/score.mjs).
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use super::{ok, Args};
 use crate::rutas;
+use crate::analysis::listen::FrameAnalysis;
+use crate::score::analysis::*;
+use crate::score::follower::*;
 use crate::score::musicxml::*;
 use crate::score::perform::*;
 use crate::score::xml::*;
@@ -47,6 +50,33 @@ fn score_arg(v: Value) -> Result<Score, String> {
     }
 }
 
+/// Envoltorio de ScoreFollower: crea el seguidor y lo alimenta con una secuencia de operaciones
+/// (`["u", frame, ms]`, `["goto", i]`, `["stats"]`, `["hardest", n?]`); devuelve cada resultado.
+fn follow(steps: Vec<PracticeStep>, options: FollowOptions, ops: &[Value]) -> Result<Value, String> {
+    let arg = |op: &Value, i: usize| op.get(i).cloned().unwrap_or(Value::Null);
+    let mut f = ScoreFollower::new(steps, options);
+    let mut out = Vec::new();
+    for op in ops {
+        out.push(match op.get(0).and_then(Value::as_str).unwrap_or("") {
+            "goto" => {
+                f.go_to(serde_json::from_value(arg(op, 1)).map_err(|e| e.to_string())?);
+                json!({ "index": f.index(), "done": f.done() })
+            }
+            "stats" => json!(f.measure_stats()),
+            "hardest" => {
+                let n: Option<usize> = serde_json::from_value(arg(op, 1)).map_err(|e| e.to_string())?;
+                json!(f.hardest_measures(n.unwrap_or(3)))
+            }
+            _ => {
+                let frame: FrameAnalysis = serde_json::from_value(arg(op, 1)).map_err(|e| e.to_string())?;
+                let t: f64 = serde_json::from_value(arg(op, 2)).map_err(|e| e.to_string())?;
+                json!(f.update(&frame, t))
+            }
+        });
+    }
+    Ok(json!({ "index": f.index(), "done": f.done(), "out": out }))
+}
+
 pub fn call(f: &str, a: &Args) -> Option<Result<Value, String>> {
     rutas!(f;
         // xml
@@ -84,5 +114,17 @@ pub fn call(f: &str, a: &Args) -> Option<Result<Value, String>> {
             };
             ok(notes)
         },
+        // analysis
+        "INSTRUMENT_RANGES" => ok(&INSTRUMENT_RANGES),
+        "defaultTempo" => ok(default_tempo(a.req(0)?, a.req(1)?)),
+        "analyzeScore" => ok(analyze_score(&score_arg(a.raw(0))?)?),
+        // follower
+        "practiceSteps" => ok(practice_steps(&score_arg(a.raw(0))?, &a.or(1, StepOptions::default())?)),
+        // envoltorios del ScoreFollower: pasos de una partitura (o dados) y una secuencia de operaciones
+        "followScore" => {
+            let steps = practice_steps(&score_arg(a.raw(0))?, &a.or(1, StepOptions::default())?);
+            follow(steps, a.or(2, FollowOptions::default())?, &a.req::<Vec<Value>>(3)?)
+        },
+        "followSteps" => follow(a.req(0)?, a.or(1, FollowOptions::default())?, &a.req::<Vec<Value>>(2)?),
     )
 }
