@@ -161,3 +161,40 @@ const OBRAS = [
   );
   console.log('descargas.json:', EXT.length, 'extensiones,', mutopia.results.length, 'obras de Mutopia, más =', mutopia.more);
 })();
+
+/* ---------------- Medios (media.cjs): qué se analiza y errores de descarga ---------------- */
+{
+  const M = loadWith('media.cjs', stubRequire, ['sanitizePlan', 'mergePlans', 'friendlyDownloadError']);
+  const PLANES = [
+    null, 5, 'todo', {}, { chords: false }, { chords: true }, { lyrics: true }, { karaoke: true }, { videoTab: true },
+    { parts: ['guitar', 'flauta', 'bass'] }, { parts: 'guitar' }, { parts: ['violin', 'violin'] }, { chords: 1, karaoke: 0, parts: [] },
+    { parts: ['other', 'vocals', 'drums', 'piano', 'ukulele', 'violin', 'bass', 'guitar'] }, { chords: 'sí', lyrics: '' },
+  ];
+  const UNIONES = [
+    [{ chords: true, lyrics: false, karaoke: false, parts: ['guitar'], videoTab: false }, { chords: true, lyrics: true, karaoke: true, parts: ['bass', 'guitar'], videoTab: false }],
+    [{ chords: true, lyrics: false, karaoke: false, parts: [], videoTab: false }, { chords: true, lyrics: false, karaoke: false, parts: [], videoTab: true }],
+  ];
+  const ERRORES = [
+    'ERROR: [youtube] abc: HTTP Error 403: Forbidden',
+    'ERROR: [youtube] abc: Sign in to confirm you’re not a bot',
+    'ERROR: [youtube] abc: Private video',
+    'ERROR: Video unavailable',
+    'ERROR: [youtube] x: This video may be inappropriate for some users.',
+    'urlopen error [Errno 11001] getaddrinfo failed',
+    'algo\nERROR: Unsupported URL: https://x.com/  \nmás',
+    'Traceback (most recent call last): ' + 'x'.repeat(300) + ' fin ñ',
+  ];
+  fs.writeFileSync(
+    path.join(out, 'medios.json'),
+    JSON.stringify(
+      {
+        planes: PLANES.map((p) => ({ entrada: p, salida: M.sanitizePlan(p) })),
+        uniones: UNIONES.map(([a, b]) => ({ a, b, salida: M.mergePlans(a, b) })),
+        errores: ERRORES.map((e) => ({ entrada: e, salida: M.friendlyDownloadError(e) })),
+      },
+      null,
+      1,
+    ),
+  );
+  console.log('medios.json:', PLANES.length, 'planes,', ERRORES.length, 'errores');
+}

@@ -1,0 +1,263 @@
+{
+ "planes": [
+  {
+   "entrada": null,
+   "salida": null
+  },
+  {
+   "entrada": 5,
+   "salida": null
+  },
+  {
+   "entrada": "todo",
+   "salida": null
+  },
+  {
+   "entrada": {},
+   "salida": null
+  },
+  {
+   "entrada": {
+    "chords": false
+   },
+   "salida": null
+  },
+  {
+   "entrada": {
+    "chords": true
+   },
+   "salida": {
+    "chords": true,
+    "lyrics": false,
+    "karaoke": false,
+    "parts": [],
+    "videoTab": false
+   }
+  },
+  {
+   "entrada": {
+    "lyrics": true
+   },
+   "salida": {
+    "chords": true,
+    "lyrics": true,
+    "karaoke": false,
+    "parts": [],
+    "videoTab": false
+   }
+  },
+  {
+   "entrada": {
+    "karaoke": true
+   },
+   "salida": {
+    "chords": true,
+    "lyrics": true,
+    "karaoke": true,
+    "parts": [],
+    "videoTab": false
+   }
+  },
+  {
+   "entrada": {
+    "videoTab": true
+   },
+   "salida": {
+    "chords": true,
+    "lyrics": false,
+    "karaoke": false,
+    "parts": [],
+    "videoTab": true
+   }
+  },
+  {
+   "entrada": {
+    "parts": [
+     "guitar",
+     "flauta",
+     "bass"
+    ]
+   },
+   "salida": {
+    "chords": true,
+    "lyrics": false,
+    "karaoke": false,
+    "parts": [
+     "guitar",
+     "bass"
+    ],
+    "videoTab": false
+   }
+  },
+  {
+   "entrada": {
+    "parts": "guitar"
+   },
+   "salida": null
+  },
+  {
+   "entrada": {
+    "parts": [
+     "violin",
+     "violin"
+    ]
+   },
+   "salida": {
+    "chords": true,
+    "lyrics": false,
+    "karaoke": false,
+    "parts": [
+     "violin"
+    ],
+    "videoTab": false
+   }
+  },
+  {
+   "entrada": {
+    "chords": 1,
+    "karaoke": 0,
+    "parts": []
+   },
+   "salida": {
+    "chords": true,
+    "lyrics": false,
+    "karaoke": false,
+    "parts": [],
+    "videoTab": false
+   }
+  },
+  {
+   "entrada": {
+    "parts": [
+     "other",
+     "vocals",
+     "drums",
+     "piano",
+     "ukulele",
+     "violin",
+     "bass",
+     "guitar"
+    ]
+   },
+   "salida": {
+    "chords": true,
+    "lyrics": false,
+    "karaoke": false,
+    "parts": [
+     "guitar",
+     "bass",
+     "piano",
+     "drums",
+     "ukulele",
+     "violin",
+     "vocals",
+     "other"
+    ],
+    "videoTab": false
+   }
+  },
+  {
+   "entrada": {
+    "chords": "sí",
+    "lyrics": ""
+   },
+   "salida": {
+    "chords": true,
+    "lyrics": false,
+    "karaoke": false,
+    "parts": [],
+    "videoTab": false
+   }
+  }
+ ],
+ "uniones": [
+  {
+   "a": {
+    "chords": true,
+    "lyrics": false,
+    "karaoke": false,
+    "parts": [
+     "guitar"
+    ],
+    "videoTab": false
+   },
+   "b": {
+    "chords": true,
+    "lyrics": true,
+    "karaoke": true,
+    "parts": [
+     "bass",
+     "guitar"
+    ],
+    "videoTab": false
+   },
+   "salida": {
+    "chords": true,
+    "lyrics": true,
+    "karaoke": true,
+    "parts": [
+     "guitar",
+     "bass"
+    ],
+    "videoTab": false
+   }
+  },
+  {
+   "a": {
+    "chords": true,
+    "lyrics": false,
+    "karaoke": false,
+    "parts": [],
+    "videoTab": false
+   },
+   "b": {
+    "chords": true,
+    "lyrics": false,
+    "karaoke": false,
+    "parts": [],
+    "videoTab": true
+   },
+   "salida": {
+    "chords": true,
+    "lyrics": false,
+    "karaoke": false,
+    "parts": [],
+    "videoTab": true
+   }
+  }
+ ],
+ "errores": [
+  {
+   "entrada": "ERROR: [youtube] abc: HTTP Error 403: Forbidden",
+   "salida": "YouTube bloqueó la descarga (error 403). Ya se actualizó el descargador: pulsa Reintentar."
+  },
+  {
+   "entrada": "ERROR: [youtube] abc: Sign in to confirm you’re not a bot",
+   "salida": "YouTube pide iniciar sesión para este vídeo. Prueba otro enlace o descárgalo y usa «Archivo de mi PC»."
+  },
+  {
+   "entrada": "ERROR: [youtube] abc: Private video",
+   "salida": "El vídeo es privado o ya no está disponible."
+  },
+  {
+   "entrada": "ERROR: Video unavailable",
+   "salida": "El vídeo es privado o ya no está disponible."
+  },
+  {
+   "entrada": "ERROR: [youtube] x: This video may be inappropriate for some users.",
+   "salida": "El vídeo tiene restricción de edad y no se puede descargar sin sesión."
+  },
+  {
+   "entrada": "urlopen error [Errno 11001] getaddrinfo failed",
+   "salida": "No hay conexión con el sitio del vídeo. Revisa internet y pulsa Reintentar."
+  },
+  {
+   "entrada": "algo\nERROR: Unsupported URL: https://x.com/  \nmás",
+   "salida": "No se pudo descargar: Unsupported URL: https://x.com/"
+  },
+  {
+   "entrada": "Traceback (most recent call last): xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx fin ñ",
+   "salida": "No se pudo descargar: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx fin ñ"
+  }
+ ]
+}

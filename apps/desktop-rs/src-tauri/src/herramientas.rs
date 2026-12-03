@@ -100,16 +100,19 @@ pub fn nombre_seguro(n: &str) -> String {
 }
 
 /// Carpeta nueva y única dentro de `padre` para `nombre` («Obra», «Obra 2»…).
+/// create_dir (no create_dir_all) falla si ya existe: dos altas a la vez nunca reciben la misma carpeta.
 pub fn carpeta_unica(padre: &Path, nombre: &str) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(padre)?;
     let base = nombre_seguro(nombre);
-    let mut d = padre.join(&base);
-    let mut i = 2;
-    while d.exists() {
-        d = padre.join(format!("{base} {i}"));
-        i += 1;
+    let mut i = 1;
+    loop {
+        let d = if i == 1 { padre.join(&base) } else { padre.join(format!("{base} {i}")) };
+        match std::fs::create_dir(&d) {
+            Ok(()) => return Ok(d),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => i += 1,
+            Err(e) => return Err(e),
+        }
     }
-    std::fs::create_dir_all(&d)?;
-    Ok(d)
 }
 
 pub fn leer_json(p: &Path) -> Option<Value> {
@@ -184,22 +187,21 @@ fn pausa_acumulada(nombre: &str) -> Duration {
     g.get(nombre).map_or(Duration::ZERO, |g| g.pausa_total + g.desde.map_or(Duration::ZERO, |d| d.elapsed()))
 }
 
+// Congelar y descongelar se hace con el candado de los grupos tomado: así pausar, reanudar y registrar un
+// proceso nuevo nunca se cruzan (un proceso no puede quedar congelado con el grupo ya reanudado).
 pub fn pausar_grupo(nombre: &str) {
-    let pids = {
-        let mut g = grupos().lock().unwrap();
-        let g = g.entry(nombre.to_string()).or_default();
-        if g.pausado {
-            return;
-        }
-        g.pausado = true;
-        g.desde = Some(Instant::now());
-        g.hijos.clone()
-    };
-    arbol::congelar(&pids, true);
+    let mut g = grupos().lock().unwrap();
+    let g = g.entry(nombre.to_string()).or_default();
+    if g.pausado {
+        return;
+    }
+    g.pausado = true;
+    g.desde = Some(Instant::now());
+    arbol::congelar(&g.hijos, true);
 }
 
 pub fn reanudar_grupo(nombre: &str) {
-    let pids = {
+    {
         let mut g = grupos().lock().unwrap();
         let Some(g) = g.get_mut(nombre) else { return };
         if !g.pausado {
@@ -209,13 +211,13 @@ pub fn reanudar_grupo(nombre: &str) {
         if let Some(d) = g.desde.take() {
             g.pausa_total += d.elapsed();
         }
-        g.hijos.clone()
-    };
-    arbol::congelar(&pids, false);
+        arbol::congelar(&g.hijos, false);
+    }
     cambio_grupo().notify_waiters();
 }
 
-async fn esperar_grupo(nombre: &str) {
+/// Espera a que el grupo deje de estar en pausa (vuelve enseguida si no lo está).
+pub async fn esperar_grupo(nombre: &str) {
     loop {
         let avisado = cambio_grupo().notified();
         if !grupo_pausado(nombre) {
@@ -315,13 +317,10 @@ pub async fn ejecutar<S: AsRef<OsStr>>(programa: &Path, args: &[S], op: Opciones
         }
     }
     if let (Some(g), Some(pid)) = (op.grupo, pid) {
-        let pausado = {
-            let mut gs = grupos().lock().unwrap();
-            let gr = gs.entry(g.to_string()).or_default();
-            gr.hijos.push(pid);
-            gr.pausado
-        };
-        if pausado {
+        let mut gs = grupos().lock().unwrap();
+        let gr = gs.entry(g.to_string()).or_default();
+        gr.hijos.push(pid);
+        if gr.pausado {
             arbol::congelar(&[pid], true);
         }
     }

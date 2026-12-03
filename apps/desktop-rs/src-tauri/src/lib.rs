@@ -5,6 +5,7 @@ mod claves;
 mod descargas;
 mod herramientas;
 mod letras;
+mod medios;
 mod partituras;
 mod sistema;
 mod voz;
@@ -98,6 +99,7 @@ pub fn run() {
             app.manage(voz::Oido::default());
             abrir_ventana(app.handle())?;
             partituras::iniciar(app.handle());
+            medios::iniciar(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -140,6 +142,36 @@ pub fn run() {
             descargas::dl_open_search,
             descargas::dl_open_inbox,
             descargas::dl_save_text,
+            medios::media_list,
+            medios::media_add_file,
+            medios::media_pick_files,
+            medios::media_add_files,
+            medios::media_extend_plan,
+            medios::media_add_recording,
+            medios::media_add_url,
+            medios::media_read,
+            medios::media_stem_notes,
+            medios::media_hq_status,
+            medios::media_hq_notes,
+            medios::media_hq_reset,
+            medios::media_beats,
+            medios::media_analysis,
+            medios::media_save_analysis,
+            medios::media_instruments,
+            medios::media_plays,
+            medios::media_video_tab,
+            medios::media_saved_notes,
+            medios::media_save_notes,
+            medios::media_lyrics,
+            medios::media_lyrics_official,
+            medios::media_lyrics_save,
+            medios::media_export_daw,
+            medios::media_video_url,
+            medios::media_retry,
+            medios::media_delete,
+            medios::media_reveal,
+            medios::media_pause_state,
+            medios::media_set_paused,
         ])
         .build(tauri::generate_context!())
         .expect("no se pudo iniciar iMelody")
