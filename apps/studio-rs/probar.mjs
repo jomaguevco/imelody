@@ -18,21 +18,25 @@ if (!archivo) {
   process.exit(2);
 }
 const base = Number(puertoTxt ?? 4300 + Math.floor(Math.random() * 500));
-const puertoWeb = base, puertoCdp = base + 1000;
+const puertoWeb = base, puertoCdp = process.env.APP ? Number(process.env.APP) : base + 1000;
 const studio = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../studio');
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const web = spawn(process.execPath, [path.join(studio, '../../node_modules/vite/bin/vite.js'), 'preview', '--host', '127.0.0.1', '--port', String(puertoWeb), '--strictPort', '--open', 'false'], { cwd: studio, stdio: 'ignore' });
-const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'imelody-edge-'));
-const edge = spawn(EDGE, ['--headless=new', `--remote-debugging-port=${puertoCdp}`, `--user-data-dir=${perfil}`, '--no-first-run', '--autoplay-policy=no-user-gesture-required', '--window-size=1400,1000', 'about:blank'], { stdio: 'ignore' });
+// APP=9333: no se lanza nada; se usa la app de escritorio ya abierta con
+// WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 (la forma preferida: una sola ventana).
+const enApp = process.env.APP ? Number(process.env.APP) : 0;
+const nada = { kill() {} };
+const web = enApp ? nada : spawn(process.execPath, [path.join(studio, '../../node_modules/vite/bin/vite.js'), 'preview', '--host', '127.0.0.1', '--port', String(puertoWeb), '--strictPort', '--open', 'false'], { cwd: studio, stdio: 'ignore' });
+const perfil = enApp ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'imelody-edge-'));
+const edge = enApp ? nada : spawn(EDGE, ['--headless=new', `--remote-debugging-port=${puertoCdp}`, `--user-data-dir=${perfil}`, '--no-first-run', '--autoplay-policy=no-user-gesture-required', '--window-size=1400,1000', 'about:blank'], { stdio: 'ignore' });
 
 const cerrar = (codigo) => {
   edge.kill();
   web.kill();
   setTimeout(() => {
     try {
-      fs.rmSync(perfil, { recursive: true, force: true });
+      if (perfil) fs.rmSync(perfil, { recursive: true, force: true });
     } catch {
       /* Edge aún lo tiene abierto: se queda en temporales */
     }
@@ -46,7 +50,7 @@ try {
     await esperar(250);
     try {
       const lista = await (await fetch(`http://127.0.0.1:${puertoCdp}/json`)).json();
-      pagina = lista.find((p) => p.type === 'page');
+      pagina = lista.find((p) => p.type === 'page' && (!enApp || p.url.includes('rs.html')));
     } catch {
       /* Edge arrancando */
     }
@@ -64,7 +68,7 @@ try {
     pendientes.set(++id, r);
     ws.send(JSON.stringify({ id, method, params }));
   });
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < (enApp ? 0 : 40); i++) {
     try {
       if ((await fetch(`http://127.0.0.1:${puertoWeb}/rs.html`)).ok) break;
     } catch {
@@ -72,7 +76,9 @@ try {
     }
     await esperar(250);
   }
-  await cdp('Page.navigate', { url: `http://127.0.0.1:${puertoWeb}/rs.html` });
+  if (enApp) await cdp('Page.reload', {});
+  else await cdp('Page.navigate', { url: `http://127.0.0.1:${puertoWeb}/rs.html` });
+  await esperar(1500);
   const cuerpo = fs.readFileSync(archivo, 'utf8');
   const expr = `(async () => {
     const errores = [];
