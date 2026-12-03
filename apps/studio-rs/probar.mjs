@@ -23,7 +23,7 @@ const studio = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../st
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const web = spawn(process.execPath, [path.join(studio, '../../node_modules/vite/bin/vite.js'), 'preview', '--host', '127.0.0.1', '--port', String(puertoWeb), '--strictPort'], { cwd: studio, stdio: 'ignore' });
+const web = spawn(process.execPath, [path.join(studio, '../../node_modules/vite/bin/vite.js'), 'preview', '--host', '127.0.0.1', '--port', String(puertoWeb), '--strictPort', '--open', 'false'], { cwd: studio, stdio: 'ignore' });
 const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'imelody-edge-'));
 const edge = spawn(EDGE, ['--headless=new', `--remote-debugging-port=${puertoCdp}`, `--user-data-dir=${perfil}`, '--no-first-run', '--autoplay-policy=no-user-gesture-required', '--window-size=1400,1000', 'about:blank'], { stdio: 'ignore' });
 
