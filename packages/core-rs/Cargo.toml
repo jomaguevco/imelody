@@ -1,0 +1,22 @@
+[package]
+name = "imelody-core"
+version = "0.1.0"
+edition = "2021"
+description = "Motor de teoría musical de iMelody (versión en Rust de @imelody/core)."
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+wasm-bindgen = { version = "0.2", optional = true }
+
+[features]
+# Para la interfaz web o el puente: `call(nombre, argsJson)` desde JavaScript.
+wasm = ["dep:wasm-bindgen"]
+
+[profile.release]
+opt-level = "s"
+lto = true
