@@ -155,6 +155,13 @@ pub fn actualizar(dir: &Path, anthropic: Option<&str>, eleven: Option<&str>) -> 
     Ok(leer(dir))
 }
 
+/// Guarda la voz elegida para Lyra (su id de ElevenLabs no es secreto: va sin cifrar, como en Electron).
+pub fn poner_voz(dir: &Path, voice_id: &str) -> Result<(), String> {
+    let mut a = leer_archivo(dir)?;
+    a.voice_id = voice_id.to_string();
+    escribir_atomico(&archivo(dir), &serde_json::to_string(&a).unwrap())
+}
+
 pub fn cifrado_disponible(dir: &Path) -> bool {
     match leer_llave(dir) {
         Ok(Some(_)) => true,

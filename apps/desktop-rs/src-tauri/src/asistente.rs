@@ -283,6 +283,7 @@ enum Fallo {
 
 async fn una_vez(
     app: &AppHandle,
+    destino: &str,
     clave: &str,
     request_id: i64,
     messages: &Value,
@@ -330,7 +331,7 @@ async fn una_vez(
             match armado.evento(&ev) {
                 Paso::Texto(t) => {
                     envio = true;
-                    let _ = app.emit("assistant:delta", json!([request_id, t]));
+                    let _ = app.emit_to(destino, "assistant:delta", json!([request_id, t]));
                 }
                 Paso::Error(status, m) => {
                     return Err(if envio { Fallo::Stream(m) } else { Fallo::Http { status, mensaje: m, envio } })
@@ -377,7 +378,9 @@ fn http() -> &'static reqwest::Client {
 /// Un paso de la conversación (una respuesta de Claude). El texto llega en trozos (`assistant:delta`)
 /// mientras se escribe; la página ejecuta las herramientas y vuelve a llamar.
 #[tauri::command]
-pub async fn assistant_chat(app: AppHandle, request_id: i64, messages: Value) -> Value {
+pub async fn assistant_chat(app: AppHandle, window: tauri::WebviewWindow, request_id: i64, messages: Value) -> Value {
+    // El texto va solo a la ventana que preguntó.
+    let destino = window.label().to_string();
     let dir = datos(&app);
     let k = claves::leer(&dir);
     if k.anthropic.is_empty() {
@@ -387,10 +390,10 @@ pub async fn assistant_chat(app: AppHandle, request_id: i64, messages: Value) ->
     // Modo rápido; si no está disponible (400), se agotó su límite (429) o no hay capacidad (529), y aún
     // no se mostró texto,
     // se repite a velocidad normal.
-    let mut r = una_vez(&app, &k.anthropic, request_id, &messages, true).await;
+    let mut r = una_vez(&app, &destino, &k.anthropic, request_id, &messages, true).await;
     if let Err(Fallo::Http { status: 400 | 429 | 529, mensaje, envio: false }) = &r {
         log_error(&dir, "chat (modo rápido, se repite a velocidad normal)", mensaje);
-        r = una_vez(&app, &k.anthropic, request_id, &messages, false).await;
+        r = una_vez(&app, &destino, &k.anthropic, request_id, &messages, false).await;
     }
     match r {
         Ok(a) => {

@@ -249,5 +249,19 @@
     "additionalProperties": false
    }
   }
- ]
+ ],
+ "tts_model": "eleven_v4_turbo",
+ "voice_settings": {
+  "stability": 0.42,
+  "similarity_boost": 0.8,
+  "style": 0.35,
+  "use_speaker_boost": true,
+  "speed": 1.04
+ },
+ "voice_descriptions": [
+  "An energetic, upbeat and friendly young adult voice with a medium pitch: bright, expressive and lively, with a smile in the voice, warm and tender at heart. Clearly an adult, never childish, girlish or squeaky. Confident and enthusiastic when explaining music, clear diction. Native Spanish speaker with a neutral Latin American accent.",
+  "A lively, cheerful and charismatic young adult voice, medium to slightly low pitch, gender-neutral or youthful male leaning: playful energy and warmth, like an enthusiastic music teacher who loves his students. Not childish, not high-pitched. Clear diction. Native Spanish speaker with a neutral Latin American accent."
+ ],
+ "voice_description": "An energetic, upbeat and friendly young adult voice with a medium pitch: bright, expressive and lively, with a smile in the voice, warm and tender at heart. Clearly an adult, never childish, girlish or squeaky. Confident and enthusiastic when explaining music, clear diction. Native Spanish speaker with a neutral Latin American accent.",
+ "voice_sample": "¡Hola! Soy Lyra, tu compañera de música. ¿Sabes qué me encanta? Escuchar contigo una canción y descubrir en qué tono está, ayudarte a afinar la guitarra o explicarte por qué ese acorde suena tan bonito. ¡Venga, tocamos algo juntos! Yo marco el ritmo y tú pones la melodía."
 }

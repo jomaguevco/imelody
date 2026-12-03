@@ -3,6 +3,7 @@
 mod asistente;
 mod claves;
 mod sistema;
+mod voz;
 
 use std::path::PathBuf;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -88,6 +89,7 @@ pub fn run() {
         .setup(|app| {
             let datos = carpeta_datos(app.handle());
             app.manage(Rutas { datos });
+            app.manage(voz::Oido::default());
             abrir_ventana(app.handle())?;
             Ok(())
         })
@@ -104,7 +106,22 @@ pub fn run() {
             asistente::assistant_set_keys,
             asistente::assistant_chat,
             asistente::assistant_costs,
+            voz::assistant_speak,
+            voz::assistant_speak_stream,
+            voz::assistant_design_voice,
+            voz::assistant_my_voices,
+            voz::assistant_use_voice,
+            voz::assistant_save_voice,
+            voz::assistant_transcribe,
+            voz::assistant_warm_ear,
+            voz::assistant_identify_song,
         ])
-        .run(tauri::generate_context!())
-        .expect("no se pudo iniciar iMelody");
+        .build(tauri::generate_context!())
+        .expect("no se pudo iniciar iMelody")
+        .run(|app, ev| {
+            // Whisper es un proceso aparte: en Windows no se cierra solo con la app.
+            if let tauri::RunEvent::Exit = ev {
+                app.state::<voz::Oido>().cerrar();
+            }
+        });
 }

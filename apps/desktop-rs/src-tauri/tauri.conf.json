@@ -20,6 +20,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],
+    "resources": { "../../desktop/tools/*.py": "tools/" },
     "windows": {
       "nsis": {
         "installMode": "currentUser",
