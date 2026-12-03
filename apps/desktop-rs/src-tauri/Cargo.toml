@@ -24,12 +24,24 @@ base64 = "0.22"
 aes-gcm = "0.10"
 percent-encoding = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha1 = "0.10"
+notify = "6"
+regex = "1"
+url = "2"
+unicode-normalization = "0.1"
+encoding_rs = "0.8"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.58", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
 # Las mismas versiones que usa Tauri por dentro (cargo tree -i webview2-com).
 webview2-com = "0.39"
 windows-core = "0.62"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
 
 [profile.release]
 codegen-units = 1

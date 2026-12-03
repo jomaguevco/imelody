@@ -1,0 +1,380 @@
+{
+ "extensiones": [
+  {
+   "name": "Sonata.PDF",
+   "type": "",
+   "bytes": "eA==",
+   "salida": ".pdf"
+  },
+  {
+   "name": "",
+   "type": "",
+   "bytes": "JVBERi0xLjQgLi4u",
+   "salida": ".pdf"
+  },
+  {
+   "name": "descarga",
+   "type": "",
+   "bytes": "TVRoZAAA",
+   "salida": ".mid"
+  },
+  {
+   "name": "",
+   "type": "",
+   "bytes": "UEsDBHppcA==",
+   "salida": ".mxl"
+  },
+  {
+   "name": "x.bin",
+   "type": "",
+   "bytes": "RklDSElFUiBHVUlUQVIgUFJPIHY1LjAw",
+   "salida": ".gp5"
+  },
+  {
+   "name": "",
+   "type": "application/octet-stream",
+   "bytes": "PD94bWwgdmVyc2lvbj0iMS4wIj8+PHNjb3JlLXBhcnR3aXNlPg==",
+   "salida": ".musicxml"
+  },
+  {
+   "name": "",
+   "type": "application/pdf",
+   "bytes": "eno=",
+   "salida": ".pdf"
+  },
+  {
+   "name": "",
+   "type": "audio/midi",
+   "bytes": "eno=",
+   "salida": ".mid"
+  },
+  {
+   "name": "",
+   "type": "image/png",
+   "bytes": "eno=",
+   "salida": ".png"
+  },
+  {
+   "name": "",
+   "type": "image/jpeg",
+   "bytes": "eno=",
+   "salida": ".jpg"
+  },
+  {
+   "name": "",
+   "type": "text/html; charset=utf-8",
+   "bytes": "PGh0bWw+",
+   "salida": ".html"
+  },
+  {
+   "name": "",
+   "type": "text/plain",
+   "bytes": "QW0gRw==",
+   "salida": ".txt"
+  },
+  {
+   "name": "raro.xyz",
+   "type": "",
+   "bytes": "eno=",
+   "salida": ".xyz"
+  },
+  {
+   "name": "tab.gp4",
+   "type": "",
+   "bytes": "eno=",
+   "salida": ".gp4"
+  },
+  {
+   "name": "cancion.CHO",
+   "type": "",
+   "bytes": "eno=",
+   "salida": ".cho"
+  },
+  {
+   "name": "",
+   "type": "",
+   "bytes": "bmFkYQ==",
+   "salida": ""
+  }
+ ],
+ "textos": [
+  {
+   "bytes": "Q2FuY2nDs24gY29uIGFjb3JkZXM6IEFtIOKAkyBH",
+   "type": "text/plain",
+   "salida": "Canción con acordes: Am – G"
+  },
+  {
+   "bytes": "Q2FuY2nzbiCWIEFt",
+   "type": "",
+   "salida": "Canción  Am"
+  },
+  {
+   "bytes": "RXNwYfFh",
+   "type": "text/html; charset=ISO-8859-1",
+   "salida": "España"
+  }
+ ],
+ "pagina": {
+  "html": "<html><head><title> Tabs &amp; Acordes  de  Canción </title></head><body>\n<pre class=\"tab\">e|-----0---|\nB|---1-----|&nbsp;Am &lt;intro&gt;\nG|-2-------|</pre><pre>corto</pre>\n<PRE>[Verse]<br>Am        G<br/>Hola &aacute;rbol &#241; &#x263A;</PRE>\n<a href=\"/files/song.gp5\">Descargar <b>GP5</b></a>\n<a href='partitura.pdf?x=1'>PDF</a><a href=\"https://otro.org/a.MID\">MIDI</a>\n<a href=\"imagen.png\">imagen</a><a href=\"#arriba\">arriba</a><a href=\"/files/song.gp5\">repetido</a>\n<a href=\"https://x.org/obra.mxl\"></a><a href=\"mailto:a@b.c\">correo</a></body></html>",
+  "base": "https://tabs.example.com/canciones/hola.html",
+  "salida": {
+   "title": "Tabs & Acordes de Canción",
+   "text": "e|-----0---|\nB|---1-----| Am <intro>\nG|-2-------|\n\n[Verse]\nAm        G\nHola árbol ñ ☺",
+   "links": [
+    {
+     "url": "https://tabs.example.com/files/song.gp5",
+     "label": "Descargar GP5",
+     "ext": ".gp5"
+    },
+    {
+     "url": "https://tabs.example.com/canciones/partitura.pdf?x=1",
+     "label": "PDF",
+     "ext": ".pdf"
+    },
+    {
+     "url": "https://otro.org/a.MID",
+     "label": "MIDI",
+     "ext": ".mid"
+    },
+    {
+     "url": "https://x.org/obra.mxl",
+     "label": "obra.mxl",
+     "ext": ".mxl"
+    }
+   ]
+  }
+ },
+ "mutopia": {
+  "results": [
+   {
+    "source": "mutopia",
+    "title": "Ich ruf zu dir, Herr Jesus Christ",
+    "composer": "Anonymous",
+    "opus": "",
+    "instrument": "Organ",
+    "style": "Baroque",
+    "license": "Public Domain",
+    "page": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=578",
+    "preview": "https://www.mutopiaproject.org/ftp/Anonymous/Ich_ruf/Ich_ruf-preview.png",
+    "formats": [
+     {
+      "format": "midi",
+      "url": "https://www.mutopiaproject.org/ftp/Anonymous/Ich_ruf/Ich_ruf.mid"
+     },
+     {
+      "format": "pdf",
+      "url": "https://www.mutopiaproject.org/ftp/Anonymous/Ich_ruf/Ich_ruf-a4.pdf"
+     }
+    ]
+   },
+   {
+    "source": "mutopia",
+    "title": "Lobt Gott, ihr Christen, allzugleich",
+    "composer": "Anonymous",
+    "opus": "",
+    "instrument": "Organ",
+    "style": "Baroque",
+    "license": "Public Domain",
+    "page": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=579",
+    "preview": "https://www.mutopiaproject.org/ftp/Anonymous/Lobt_Gott/Lobt_Gott-preview.png",
+    "formats": [
+     {
+      "format": "midi",
+      "url": "https://www.mutopiaproject.org/ftp/Anonymous/Lobt_Gott/Lobt_Gott.mid"
+     },
+     {
+      "format": "pdf",
+      "url": "https://www.mutopiaproject.org/ftp/Anonymous/Lobt_Gott/Lobt_Gott-a4.pdf"
+     }
+    ]
+   },
+   {
+    "source": "mutopia",
+    "title": "Sonata in a minor for solo flute",
+    "composer": "C. P. E. Bach (1714–1788)",
+    "opus": "Wq 132",
+    "instrument": "Flute",
+    "style": "Classical",
+    "license": "Creative Commons Attribution-ShareAlike 2.5",
+    "page": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=674",
+    "preview": "https://www.mutopiaproject.org/ftp/BachCPE/Wq132/Sonata_solo_flute_a_min-fl/Sonata_solo_flute_a_min-fl-preview.png",
+    "formats": [
+     {
+      "format": "pdf",
+      "url": "https://www.mutopiaproject.org/ftp/BachCPE/Wq132/Sonata_solo_flute_a_min-fl/Sonata_solo_flute_a_min-fl-a4.pdf"
+     }
+    ]
+   },
+   {
+    "source": "mutopia",
+    "title": "Rondo in E-flat Major",
+    "composer": "C. P. E. Bach (1714–1788)",
+    "opus": "H.288",
+    "instrument": "Harpsichord, Piano",
+    "style": "Classical",
+    "license": "Public Domain",
+    "page": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=177",
+    "preview": null,
+    "formats": [
+     {
+      "format": "midi",
+      "url": "https://www.mutopiaproject.org/ftp/BachCPE/cpe-bach-rondo/cpe-bach-rondo.mid"
+     },
+     {
+      "format": "pdf",
+      "url": "https://www.mutopiaproject.org/ftp/BachCPE/cpe-bach-rondo/cpe-bach-rondo-a4.pdf"
+     }
+    ]
+   },
+   {
+    "source": "mutopia",
+    "title": "Geliebter Jesu - From Cantata No. 16",
+    "composer": "J. S. Bach (1685–1750)",
+    "opus": "BWV 16",
+    "instrument": "Oboe da Caccia or English Horn or Viola, Tenore, Basso Continuo",
+    "style": "Baroque",
+    "license": "Creative Commons Attribution 3.0",
+    "page": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1695",
+    "preview": "https://www.mutopiaproject.org/ftp/BachJS/BWV16/Cantata_16_no_5/Cantata_16_no_5-preview.png",
+    "formats": []
+   },
+   {
+    "source": "mutopia",
+    "title": "Die Freude Reget Sich",
+    "composer": "J. S. Bach (1685–1750)",
+    "opus": "BWV 36b",
+    "instrument": "Orchestra: Flute, Oboe, Violins, Viola, Choir (SATB), Soprano, Alto, Tenor, Continuo",
+    "style": "Baroque",
+    "license": "Creative Commons Attribution-ShareAlike 4.0",
+    "page": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=2145",
+    "preview": null,
+    "formats": []
+   },
+   {
+    "source": "mutopia",
+    "title": "Polonaise in F major",
+    "composer": "J. S. Bach (1685–1750)",
+    "opus": "BWV Anh. 117a",
+    "instrument": "Piano",
+    "style": "Baroque",
+    "license": "Public Domain",
+    "page": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1013",
+    "preview": "https://www.mutopiaproject.org/ftp/BachJS/BWV117a/BWV-117a/BWV-117a-preview.png",
+    "formats": [
+     {
+      "format": "midi",
+      "url": "https://www.mutopiaproject.org/ftp/BachJS/BWV117a/BWV-117a/BWV-117a.mid"
+     },
+     {
+      "format": "pdf",
+      "url": "https://www.mutopiaproject.org/ftp/BachJS/BWV117a/BWV-117a/BWV-117a-a4.pdf"
+     }
+    ]
+   },
+   {
+    "source": "mutopia",
+    "title": "Schafe Können Sicher Weiden (Sheep Will Safely Graze)",
+    "composer": "J. S. Bach (1685–1750)",
+    "opus": "from BWV 208",
+    "instrument": "Two flutes, soprano, and basso continuo",
+    "style": "Baroque",
+    "license": "Public Domain",
+    "page": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1794",
+    "preview": "https://www.mutopiaproject.org/ftp/BachJS/BWV208/Sheep/Sheep-preview.png",
+    "formats": [
+     {
+      "format": "midi",
+      "url": "https://www.mutopiaproject.org/ftp/BachJS/BWV208/Sheep/Sheep.mid"
+     },
+     {
+      "format": "pdf",
+      "url": "https://www.mutopiaproject.org/ftp/BachJS/BWV208/Sheep/Sheep-a4.pdf"
+     }
+    ]
+   },
+   {
+    "source": "mutopia",
+    "title": "Lobet den Herrn, alle Heiden (Psalm 117)",
+    "composer": "J. S. Bach (1685–1750)",
+    "opus": "BWV 230",
+    "instrument": "Voice (SATB) and Continuo",
+    "style": "Baroque",
+    "license": "Public Domain",
+    "page": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1642",
+    "preview": "https://www.mutopiaproject.org/ftp/BachJS/BWV230/bach_BWV_230_Lobet_den_Herrn_alle_Heiden/bach_BWV_230_Lobet_den_Herrn_alle_Heiden-preview.png",
+    "formats": [
+     {
+      "format": "midi",
+      "url": "https://www.mutopiaproject.org/ftp/BachJS/BWV230/bach_BWV_230_Lobet_den_Herrn_alle_Heiden/bach_BWV_230_Lobet_den_Herrn_alle_Heiden.mid"
+     },
+     {
+      "format": "pdf",
+      "url": "https://www.mutopiaproject.org/ftp/BachJS/BWV230/bach_BWV_230_Lobet_den_Herrn_alle_Heiden/bach_BWV_230_Lobet_den_Herrn_alle_Heiden-a4.pdf"
+     }
+    ]
+   },
+   {
+    "source": "mutopia",
+    "title": "B Minor Mass - Aria",
+    "composer": "J. S. Bach (1685–1750)",
+    "opus": "BWV 232",
+    "instrument": "Ensemble: Horn, 2 Bassoons, Bass, Continuo",
+    "style": "Baroque",
+    "license": "Creative Commons Attribution-ShareAlike 3.0",
+    "page": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1462",
+    "preview": "https://www.mutopiaproject.org/ftp/BachJS/BWV232/BachBMinorMass/BachBMinorMass-preview.png",
+    "formats": [
+     {
+      "format": "midi",
+      "url": "https://www.mutopiaproject.org/ftp/BachJS/BWV232/BachBMinorMass/BachBMinorMass.mid"
+     }
+    ]
+   }
+  ],
+  "more": true
+ },
+ "titulos": [
+  {
+   "title": "Suite No. 1",
+   "composer": "Johann Sebastian Bach (1685–1750)",
+   "salida": "Bach - Suite No. 1"
+  },
+  {
+   "title": "Bach Prelude",
+   "composer": "J. S. Bach",
+   "salida": "Bach Prelude"
+  },
+  {
+   "title": "Sin compositor",
+   "composer": "",
+   "salida": "Sin compositor"
+  },
+  {
+   "title": "Á/b: c?",
+   "composer": "Fernando Sor",
+   "salida": "Sor - Áb c"
+  }
+ ],
+ "nombres": [
+  {
+   "entrada": "  Bach:  Suite   (n.º 1)… ",
+   "salida": "Bach Suite (n.º 1)"
+  },
+  {
+   "entrada": "¿?",
+   "salida": "sin nombre"
+  },
+  {
+   "entrada": "L'été..",
+   "salida": "L'été"
+  },
+  {
+   "entrada": "a/bc<d>",
+   "salida": "abcd"
+  },
+  {
+   "entrada": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "salida": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+ ]
+}

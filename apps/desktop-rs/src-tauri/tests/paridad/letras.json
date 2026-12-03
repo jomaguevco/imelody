@@ -1,0 +1,1066 @@
+{
+ "titulos": [
+  {
+   "entrada": "Hoobastank - The Reason (Official Music Video)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Hoobastank",
+      "track": "The Reason"
+     },
+     {
+      "artist": "The Reason",
+      "track": "Hoobastank"
+     }
+    ],
+    "cleaned": "Hoobastank The Reason",
+    "parts": [
+     "Hoobastank",
+     "The Reason"
+    ]
+   },
+   "ruido": "Hoobastank - The Reason (Official Music Video)",
+   "norm": "hoobastank the reason official music video",
+   "base": "Hoobastank",
+   "artistas": [
+    "Hoobastank - The Reason (Official Music Video)"
+   ]
+  },
+  {
+   "entrada": "SHISHAMO「中庭の少女たち」",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "SHISHAMO",
+      "track": "中庭の少女たち"
+     },
+     {
+      "artist": "中庭の少女たち",
+      "track": "SHISHAMO"
+     }
+    ],
+    "cleaned": "SHISHAMO 中庭の少女たち",
+    "parts": [
+     "SHISHAMO",
+     "中庭の少女たち"
+    ]
+   },
+   "ruido": "SHISHAMO 中庭の少女たち",
+   "norm": "shishamo 中庭の少女たち",
+   "base": "SHISHAMO「中庭の少女たち」",
+   "artistas": [
+    "SHISHAMO「中庭の少女たち」"
+   ]
+  },
+  {
+   "entrada": "Somewhere I Belong [4K UPGRADE] – Linkin Park",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Somewhere I Belong",
+      "track": "Linkin Park"
+     },
+     {
+      "artist": "Linkin Park",
+      "track": "Somewhere I Belong"
+     }
+    ],
+    "cleaned": "Somewhere I Belong Linkin Park",
+    "parts": [
+     "Somewhere I Belong",
+     "Linkin Park"
+    ]
+   },
+   "ruido": "Somewhere I Belong [4K UPGRADE] – Linkin Park",
+   "norm": "somewhere i belong 4k upgrade linkin park",
+   "base": "Somewhere I Belong  – Linkin Park",
+   "artistas": [
+    "Somewhere I Belong [4K UPGRADE] – Linkin Park"
+   ]
+  },
+  {
+   "entrada": "Depressing-The Strokes",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Depressing",
+      "track": "The Strokes"
+     },
+     {
+      "artist": "The Strokes",
+      "track": "Depressing"
+     }
+    ],
+    "cleaned": "Depressing The Strokes",
+    "parts": [
+     "Depressing",
+     "The Strokes"
+    ]
+   },
+   "ruido": "Depressing-The Strokes",
+   "norm": "depressing the strokes",
+   "base": "Depressing-The Strokes",
+   "artistas": [
+    "Depressing-The Strokes"
+   ]
+  },
+  {
+   "entrada": "Coldplay - Yellow (Official Video)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Coldplay",
+      "track": "Yellow"
+     },
+     {
+      "artist": "Yellow",
+      "track": "Coldplay"
+     }
+    ],
+    "cleaned": "Coldplay Yellow",
+    "parts": [
+     "Coldplay",
+     "Yellow"
+    ]
+   },
+   "ruido": "Coldplay - Yellow (Official Video)",
+   "norm": "coldplay yellow official video",
+   "base": "Coldplay",
+   "artistas": [
+    "Coldplay - Yellow (Official Video)"
+   ]
+  },
+  {
+   "entrada": "Shakira - Hips Don't Lie (Official 4K Video) ft. Wyclef Jean",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Shakira",
+      "track": "Hips Don't Lie"
+     },
+     {
+      "artist": "Hips Don't Lie",
+      "track": "Shakira"
+     }
+    ],
+    "cleaned": "Shakira Hips Don't Lie",
+    "parts": [
+     "Shakira",
+     "Hips Don't Lie"
+    ]
+   },
+   "ruido": "Shakira - Hips Don't Lie (Official Video)",
+   "norm": "shakira hips don t lie official 4k video ft wyclef jean",
+   "base": "Shakira",
+   "artistas": [
+    "Shakira - Hips Don't Lie (Official 4K Video)",
+    "Wyclef Jean"
+   ]
+  },
+  {
+   "entrada": "Bad Bunny x Jhay Cortez - Dákiti (Video Oficial)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Bad Bunny x Jhay Cortez",
+      "track": "Dákiti"
+     },
+     {
+      "artist": "Dákiti",
+      "track": "Bad Bunny x Jhay Cortez"
+     }
+    ],
+    "cleaned": "Bad Bunny x Jhay Cortez Dákiti",
+    "parts": [
+     "Bad Bunny x Jhay Cortez",
+     "Dákiti"
+    ]
+   },
+   "ruido": "Bad Bunny x Jhay Cortez - Dákiti (Video Oficial)",
+   "norm": "bad bunny x jhay cortez dakiti video oficial",
+   "base": "Bad Bunny x Jhay Cortez",
+   "artistas": [
+    "Bad Bunny",
+    "Jhay Cortez - Dákiti (Video Oficial)"
+   ]
+  },
+  {
+   "entrada": "Queen – Bohemian Rhapsody (Official Video Remastered)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Queen",
+      "track": "Bohemian Rhapsody"
+     },
+     {
+      "artist": "Bohemian Rhapsody",
+      "track": "Queen"
+     }
+    ],
+    "cleaned": "Queen Bohemian Rhapsody",
+    "parts": [
+     "Queen",
+     "Bohemian Rhapsody"
+    ]
+   },
+   "ruido": "Queen – Bohemian Rhapsody (Official Remastered)",
+   "norm": "queen bohemian rhapsody official video remastered",
+   "base": "Queen – Bohemian Rhapsody",
+   "artistas": [
+    "Queen – Bohemian Rhapsody (Official Video Remastered)"
+   ]
+  },
+  {
+   "entrada": "Mon Laferte - Tu Falta De Querer (Audio Oficial)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Mon Laferte",
+      "track": "Tu Falta De Querer"
+     },
+     {
+      "artist": "Tu Falta De Querer",
+      "track": "Mon Laferte"
+     }
+    ],
+    "cleaned": "Mon Laferte Tu Falta De Querer",
+    "parts": [
+     "Mon Laferte",
+     "Tu Falta De Querer"
+    ]
+   },
+   "ruido": "Mon Laferte - Tu Falta De Querer (Audio Oficial)",
+   "norm": "mon laferte tu falta de querer audio oficial",
+   "base": "Mon Laferte",
+   "artistas": [
+    "Mon Laferte - Tu Falta De Querer (Audio Oficial)"
+   ]
+  },
+  {
+   "entrada": "The Beatles - Let It Be (Remastered 2009)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "The Beatles",
+      "track": "Let It Be"
+     },
+     {
+      "artist": "Let It Be",
+      "track": "The Beatles"
+     }
+    ],
+    "cleaned": "The Beatles Let It Be",
+    "parts": [
+     "The Beatles",
+     "Let It Be"
+    ]
+   },
+   "ruido": "The Beatles - Let It Be (Remastered 2009)",
+   "norm": "the beatles let it be remastered 2009",
+   "base": "The Beatles",
+   "artistas": [
+    "The Beatles - Let It Be (Remastered 2009)"
+   ]
+  },
+  {
+   "entrada": "Eminem - Lose Yourself [HD]",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Eminem",
+      "track": "Lose Yourself"
+     },
+     {
+      "artist": "Lose Yourself",
+      "track": "Eminem"
+     }
+    ],
+    "cleaned": "Eminem Lose Yourself",
+    "parts": [
+     "Eminem",
+     "Lose Yourself"
+    ]
+   },
+   "ruido": "Eminem - Lose Yourself [HD]",
+   "norm": "eminem lose yourself hd",
+   "base": "Eminem",
+   "artistas": [
+    "Eminem - Lose Yourself [HD]"
+   ]
+  },
+  {
+   "entrada": "YOASOBI「夜に駆ける」Official Music Video",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "YOASOBI",
+      "track": "夜に駆ける"
+     },
+     {
+      "artist": "夜に駆ける",
+      "track": "YOASOBI"
+     }
+    ],
+    "cleaned": "YOASOBI 夜に駆ける",
+    "parts": [
+     "YOASOBI",
+     "夜に駆ける"
+    ]
+   },
+   "ruido": "YOASOBI 夜に駆ける Official",
+   "norm": "yoasobi 夜に駆ける official music video",
+   "base": "YOASOBI「夜に駆ける」Official Music Video",
+   "artistas": [
+    "YOASOBI「夜に駆ける」Official Music Video"
+   ]
+  },
+  {
+   "entrada": "Aimer 『カタオモイ』MUSIC VIDEO（FULL ver.）",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Aimer",
+      "track": "カタオモイ"
+     },
+     {
+      "artist": "カタオモイ",
+      "track": "Aimer"
+     }
+    ],
+    "cleaned": "Aimer カタオモイ",
+    "parts": [
+     "Aimer",
+     "カタオモイ"
+    ]
+   },
+   "ruido": "Aimer カタオモイ MUSIC VIDEO（FULL ver.）",
+   "norm": "aimer カタオモイ music video full ver",
+   "base": "Aimer 『カタオモイ』MUSIC VIDEO（FULL ver.）",
+   "artistas": [
+    "Aimer 『カタオモイ』MUSIC VIDEO（FULL ver.）"
+   ]
+  },
+  {
+   "entrada": "Soda Stereo - De Música Ligera (El Último Concierto) (1997)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Soda Stereo",
+      "track": "De Música Ligera"
+     },
+     {
+      "artist": "De Música Ligera",
+      "track": "Soda Stereo"
+     }
+    ],
+    "cleaned": "Soda Stereo De Música Ligera",
+    "parts": [
+     "Soda Stereo",
+     "De Música Ligera"
+    ]
+   },
+   "ruido": "Soda Stereo - De Música Ligera (El Último Concierto)",
+   "norm": "soda stereo de musica ligera el ultimo concierto 1997",
+   "base": "Soda Stereo",
+   "artistas": [
+    "Soda Stereo - De Música Ligera (El Último Concierto) (1997)"
+   ]
+  },
+  {
+   "entrada": "Rosalía | MALAMENTE (Cap.1: Augurio)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Rosalía",
+      "track": "MALAMENTE"
+     },
+     {
+      "artist": "MALAMENTE",
+      "track": "Rosalía"
+     }
+    ],
+    "cleaned": "Rosalía MALAMENTE",
+    "parts": [
+     "Rosalía",
+     "MALAMENTE"
+    ]
+   },
+   "ruido": "Rosalía | MALAMENTE (Cap.1: Augurio)",
+   "norm": "rosalia malamente cap 1 augurio",
+   "base": "Rosalía | MALAMENTE",
+   "artistas": [
+    "Rosalía | MALAMENTE (Cap.1: Augurio)"
+   ]
+  },
+  {
+   "entrada": "Babydoll",
+   "salida": {
+    "pairs": [],
+    "cleaned": "Babydoll",
+    "parts": [
+     "Babydoll"
+    ]
+   },
+   "ruido": "Babydoll",
+   "norm": "babydoll",
+   "base": "Babydoll",
+   "artistas": [
+    "Babydoll"
+   ]
+  },
+  {
+   "entrada": "Dominic Fike - Babydoll (Lyrics)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Dominic Fike",
+      "track": "Babydoll"
+     },
+     {
+      "artist": "Babydoll",
+      "track": "Dominic Fike"
+     }
+    ],
+    "cleaned": "Dominic Fike Babydoll",
+    "parts": [
+     "Dominic Fike",
+     "Babydoll"
+    ]
+   },
+   "ruido": "Dominic Fike - Babydoll (Lyrics)",
+   "norm": "dominic fike babydoll lyrics",
+   "base": "Dominic Fike",
+   "artistas": [
+    "Dominic Fike - Babydoll (Lyrics)"
+   ]
+  },
+  {
+   "entrada": "Linkin Park: Numb [Official Music Video]",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Linkin Park",
+      "track": "Numb"
+     },
+     {
+      "artist": "Numb",
+      "track": "Linkin Park"
+     }
+    ],
+    "cleaned": "Linkin Park Numb",
+    "parts": [
+     "Linkin Park",
+     "Numb"
+    ]
+   },
+   "ruido": "Linkin Park: Numb [Official Music Video]",
+   "norm": "linkin park numb official music video",
+   "base": "Linkin Park: Numb",
+   "artistas": [
+    "Linkin Park: Numb [Official Music Video]"
+   ]
+  },
+  {
+   "entrada": "Juanes ft. Nelly Furtado - Te Busqué (Official Music Video)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Juanes",
+      "track": "Te Busqué"
+     },
+     {
+      "artist": "Te Busqué",
+      "track": "Juanes"
+     }
+    ],
+    "cleaned": "Juanes Te Busqué",
+    "parts": [
+     "Juanes",
+     "Te Busqué"
+    ]
+   },
+   "ruido": "Juanes",
+   "norm": "juanes ft nelly furtado te busque official music video",
+   "base": "Juanes ft. Nelly Furtado",
+   "artistas": [
+    "Juanes",
+    "Nelly Furtado - Te Busqué (Official Music Video)"
+   ]
+  },
+  {
+   "entrada": "MV  BTS(방탄소년단) _ Dynamite",
+   "salida": {
+    "pairs": [],
+    "cleaned": "BTS _ Dynamite",
+    "parts": [
+     "BTS _ Dynamite"
+    ]
+   },
+   "ruido": "BTS(방탄소년단) _ Dynamite",
+   "norm": "mv bts 방탄소년단 dynamite",
+   "base": "MV  BTS  _ Dynamite",
+   "artistas": [
+    "MV  BTS(방탄소년단) _ Dynamite"
+   ]
+  },
+  {
+   "entrada": "\"Bohemian Rhapsody\" by Queen",
+   "salida": {
+    "pairs": [],
+    "cleaned": "Bohemian Rhapsody by Queen",
+    "parts": [
+     "Bohemian Rhapsody by Queen"
+    ]
+   },
+   "ruido": "Bohemian Rhapsody by Queen",
+   "norm": "bohemian rhapsody by queen",
+   "base": "\"Bohemian Rhapsody\" by Queen",
+   "artistas": [
+    "\"Bohemian Rhapsody\" by Queen"
+   ]
+  },
+  {
+   "entrada": "Pink Floyd / Comfortably Numb / Live 1980",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Pink Floyd",
+      "track": "Comfortably Numb"
+     },
+     {
+      "artist": "Pink Floyd",
+      "track": "Live 1980"
+     },
+     {
+      "artist": "Comfortably Numb",
+      "track": "Pink Floyd"
+     },
+     {
+      "artist": "Comfortably Numb",
+      "track": "Live 1980"
+     },
+     {
+      "artist": "Live 1980",
+      "track": "Pink Floyd"
+     },
+     {
+      "artist": "Live 1980",
+      "track": "Comfortably Numb"
+     }
+    ],
+    "cleaned": "Pink Floyd Comfortably Numb Live 1980",
+    "parts": [
+     "Pink Floyd",
+     "Comfortably Numb",
+     "Live 1980"
+    ]
+   },
+   "ruido": "Pink Floyd / Comfortably Numb / Live 1980",
+   "norm": "pink floyd comfortably numb live 1980",
+   "base": "Pink Floyd / Comfortably Numb / Live 1980",
+   "artistas": [
+    "Pink Floyd",
+    "Comfortably Numb",
+    "Live 1980"
+   ]
+  },
+  {
+   "entrada": "ACDC - Back In Black (Official 4K Video)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "ACDC",
+      "track": "Back In Black"
+     },
+     {
+      "artist": "Back In Black",
+      "track": "ACDC"
+     }
+    ],
+    "cleaned": "ACDC Back In Black",
+    "parts": [
+     "ACDC",
+     "Back In Black"
+    ]
+   },
+   "ruido": "ACDC - Back In Black (Official Video)",
+   "norm": "acdc back in black official 4k video",
+   "base": "ACDC",
+   "artistas": [
+    "ACDC - Back In Black (Official 4K Video)"
+   ]
+  },
+  {
+   "entrada": "Café Tacvba ~ Eres",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Café Tacvba",
+      "track": "Eres"
+     },
+     {
+      "artist": "Eres",
+      "track": "Café Tacvba"
+     }
+    ],
+    "cleaned": "Café Tacvba Eres",
+    "parts": [
+     "Café Tacvba",
+     "Eres"
+    ]
+   },
+   "ruido": "Café Tacvba ~ Eres",
+   "norm": "cafe tacvba eres",
+   "base": "Café Tacvba ~ Eres",
+   "artistas": [
+    "Café Tacvba ~ Eres"
+   ]
+  },
+  {
+   "entrada": "Héroes del Silencio - Entre dos tierras (videoclip oficial)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Héroes del Silencio",
+      "track": "Entre dos tierras"
+     },
+     {
+      "artist": "Entre dos tierras",
+      "track": "Héroes del Silencio"
+     }
+    ],
+    "cleaned": "Héroes del Silencio Entre dos tierras",
+    "parts": [
+     "Héroes del Silencio",
+     "Entre dos tierras"
+    ]
+   },
+   "ruido": "Héroes del Silencio - Entre dos tierras (videoclip oficial)",
+   "norm": "heroes del silencio entre dos tierras videoclip oficial",
+   "base": "Héroes del Silencio",
+   "artistas": [
+    "Héroes del Silencio - Entre dos tierras (videoclip oficial)"
+   ]
+  },
+  {
+   "entrada": "Adele - Hello (Official Music Video) | HD 1080p",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Adele",
+      "track": "Hello"
+     },
+     {
+      "artist": "Hello",
+      "track": "Adele"
+     }
+    ],
+    "cleaned": "Adele Hello",
+    "parts": [
+     "Adele",
+     "Hello"
+    ]
+   },
+   "ruido": "Adele - Hello (Official Music Video)",
+   "norm": "adele hello official music video hd 1080p",
+   "base": "Adele",
+   "artistas": [
+    "Adele - Hello (Official Music Video) | HD 1080p"
+   ]
+  },
+  {
+   "entrada": "Imagine Dragons｜Believer",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Imagine Dragons",
+      "track": "Believer"
+     },
+     {
+      "artist": "Believer",
+      "track": "Imagine Dragons"
+     }
+    ],
+    "cleaned": "Imagine Dragons Believer",
+    "parts": [
+     "Imagine Dragons",
+     "Believer"
+    ]
+   },
+   "ruido": "Imagine Dragons｜Believer",
+   "norm": "imagine dragons believer",
+   "base": "Imagine Dragons｜Believer",
+   "artistas": [
+    "Imagine Dragons｜Believer"
+   ]
+  },
+  {
+   "entrada": "Metallica - Nothing Else Matters (Live) [Official Video]",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Metallica",
+      "track": "Nothing Else Matters"
+     },
+     {
+      "artist": "Nothing Else Matters",
+      "track": "Metallica"
+     }
+    ],
+    "cleaned": "Metallica Nothing Else Matters",
+    "parts": [
+     "Metallica",
+     "Nothing Else Matters"
+    ]
+   },
+   "ruido": "Metallica - Nothing Else Matters (Live) [Official Video]",
+   "norm": "metallica nothing else matters live official video",
+   "base": "Metallica",
+   "artistas": [
+    "Metallica - Nothing Else Matters (Live) [Official Video]"
+   ]
+  },
+  {
+   "entrada": "Selena Gomez & Marshmello - Wolves (Visualizer)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Selena Gomez & Marshmello",
+      "track": "Wolves"
+     },
+     {
+      "artist": "Wolves",
+      "track": "Selena Gomez & Marshmello"
+     }
+    ],
+    "cleaned": "Selena Gomez & Marshmello Wolves",
+    "parts": [
+     "Selena Gomez & Marshmello",
+     "Wolves"
+    ]
+   },
+   "ruido": "Selena Gomez & Marshmello - Wolves (Visualizer)",
+   "norm": "selena gomez marshmello wolves visualizer",
+   "base": "Selena Gomez & Marshmello",
+   "artistas": [
+    "Selena Gomez",
+    "Marshmello - Wolves (Visualizer)"
+   ]
+  },
+  {
+   "entrada": "Vicente Fernández - Volver Volver (Letra Oficial)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Vicente Fernández",
+      "track": "Volver Volver"
+     },
+     {
+      "artist": "Volver Volver",
+      "track": "Vicente Fernández"
+     }
+    ],
+    "cleaned": "Vicente Fernández Volver Volver",
+    "parts": [
+     "Vicente Fernández",
+     "Volver Volver"
+    ]
+   },
+   "ruido": "Vicente Fernández - Volver Volver (Letra Oficial)",
+   "norm": "vicente fernandez volver volver letra oficial",
+   "base": "Vicente Fernández",
+   "artistas": [
+    "Vicente Fernández - Volver Volver (Letra Oficial)"
+   ]
+  },
+  {
+   "entrada": "OneRepublic - Counting Stars",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "OneRepublic",
+      "track": "Counting Stars"
+     },
+     {
+      "artist": "Counting Stars",
+      "track": "OneRepublic"
+     }
+    ],
+    "cleaned": "OneRepublic Counting Stars",
+    "parts": [
+     "OneRepublic",
+     "Counting Stars"
+    ]
+   },
+   "ruido": "OneRepublic - Counting Stars",
+   "norm": "onerepublic counting stars",
+   "base": "OneRepublic",
+   "artistas": [
+    "OneRepublic - Counting Stars"
+   ]
+  },
+  {
+   "entrada": "Juan Gabriel - Querida (En Vivo Desde Bellas Artes, México/2013)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Juan Gabriel",
+      "track": "Querida"
+     },
+     {
+      "artist": "Querida",
+      "track": "Juan Gabriel"
+     }
+    ],
+    "cleaned": "Juan Gabriel Querida",
+    "parts": [
+     "Juan Gabriel",
+     "Querida"
+    ]
+   },
+   "ruido": "Juan Gabriel - Querida (En Vivo Desde Bellas Artes, México/2013)",
+   "norm": "juan gabriel querida en vivo desde bellas artes mexico 2013",
+   "base": "Juan Gabriel",
+   "artistas": [
+    "Juan Gabriel - Querida (En Vivo Desde Bellas Artes",
+    "México",
+    "2013)"
+   ]
+  },
+  {
+   "entrada": "Ed Sheeran - Shape of You [Official Lyric Video]",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Ed Sheeran",
+      "track": "Shape of You"
+     },
+     {
+      "artist": "Shape of You",
+      "track": "Ed Sheeran"
+     }
+    ],
+    "cleaned": "Ed Sheeran Shape of You",
+    "parts": [
+     "Ed Sheeran",
+     "Shape of You"
+    ]
+   },
+   "ruido": "Ed Sheeran - Shape of You [Official Video]",
+   "norm": "ed sheeran shape of you official lyric video",
+   "base": "Ed Sheeran",
+   "artistas": [
+    "Ed Sheeran - Shape of You [Official Lyric Video]"
+   ]
+  },
+  {
+   "entrada": "  -- Official Audio -- ",
+   "salida": {
+    "pairs": [],
+    "cleaned": "  -- Official Audio -- ",
+    "parts": []
+   },
+   "ruido": "",
+   "norm": "official audio",
+   "base": "-- Official Audio --",
+   "artistas": [
+    "-- Official Audio --"
+   ]
+  },
+  {
+   "entrada": "Muse - Uprising [Official Video] (full song)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Muse",
+      "track": "Uprising"
+     },
+     {
+      "artist": "Uprising",
+      "track": "Muse"
+     }
+    ],
+    "cleaned": "Muse Uprising",
+    "parts": [
+     "Muse",
+     "Uprising"
+    ]
+   },
+   "ruido": "Muse - Uprising [Official Video] (full song)",
+   "norm": "muse uprising official video full song",
+   "base": "Muse",
+   "artistas": [
+    "Muse - Uprising [Official Video] (full song)"
+   ]
+  },
+  {
+   "entrada": "A-ha - Take On Me (Official Video) [Remastered in 4K]",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "A-ha",
+      "track": "Take On Me"
+     },
+     {
+      "artist": "Take On Me",
+      "track": "A-ha"
+     }
+    ],
+    "cleaned": "A-ha Take On Me",
+    "parts": [
+     "A-ha",
+     "Take On Me"
+    ]
+   },
+   "ruido": "A-ha - Take On Me (Official Video) [Remastered in 4K]",
+   "norm": "a ha take on me official video remastered in 4k",
+   "base": "A-ha",
+   "artistas": [
+    "A-ha - Take On Me (Official Video) [Remastered in 4K]"
+   ]
+  },
+  {
+   "entrada": "Natalia Lafourcade – Hasta la Raíz (En Manos de Los Macorinos)",
+   "salida": {
+    "pairs": [
+     {
+      "artist": "Natalia Lafourcade",
+      "track": "Hasta la Raíz"
+     },
+     {
+      "artist": "Hasta la Raíz",
+      "track": "Natalia Lafourcade"
+     }
+    ],
+    "cleaned": "Natalia Lafourcade Hasta la Raíz",
+    "parts": [
+     "Natalia Lafourcade",
+     "Hasta la Raíz"
+    ]
+   },
+   "ruido": "Natalia Lafourcade – Hasta la Raíz (En Manos de Los Macorinos)",
+   "norm": "natalia lafourcade hasta la raiz en manos de los macorinos",
+   "base": "Natalia Lafourcade – Hasta la Raíz",
+   "artistas": [
+    "Natalia Lafourcade – Hasta la Raíz (En Manos de Los Macorinos)"
+   ]
+  }
+ ],
+ "puntos": [
+  {
+   "r": {
+    "id": 1,
+    "trackName": "The Reason",
+    "artistName": "Hoobastank",
+    "albumName": "The Reason",
+    "duration": 232,
+    "syncedLyrics": "[00:01] x"
+   },
+   "pajar": "Hoobastank - The Reason (Official Music Video)",
+   "duracion": 233,
+   "salida": 9
+  },
+  {
+   "r": {
+    "id": 2,
+    "trackName": "The Reason",
+    "artistName": "Hoobastank",
+    "albumName": null,
+    "duration": 0,
+    "plainLyrics": "x"
+   },
+   "pajar": "Hoobastank - The Reason",
+   "duracion": 0,
+   "salida": -7
+  },
+  {
+   "r": {
+    "id": 3,
+    "trackName": "The Reason (Official Video)",
+    "artistName": "Hoobastank",
+    "duration": 232,
+    "plainLyrics": "x"
+   },
+   "pajar": "Hoobastank - The Reason",
+   "duracion": 232,
+   "salida": null
+  },
+  {
+   "r": {
+    "id": 4,
+    "trackName": "Yellow",
+    "artistName": "Coldplay",
+    "albumName": "Parachutes",
+    "duration": 300,
+    "syncedLyrics": "x"
+   },
+   "pajar": "Coldplay - Yellow",
+   "duracion": 266,
+   "salida": null
+  },
+  {
+   "r": {
+    "id": 5,
+    "trackName": "Wolves",
+    "artistName": "Selena Gomez & Marshmello",
+    "albumName": "Wolves",
+    "duration": 197,
+    "syncedLyrics": "x"
+   },
+   "pajar": "Marshmello - Wolves",
+   "duracion": 197,
+   "salida": 10
+  },
+  {
+   "r": {
+    "id": 6,
+    "trackName": "Hello - Live",
+    "artistName": "Adele",
+    "albumName": "Live at the Royal Albert Hall",
+    "duration": 300,
+    "syncedLyrics": "x"
+   },
+   "pajar": "Adele - Hello",
+   "duracion": 298,
+   "salida": 5
+  },
+  {
+   "r": {
+    "id": 7,
+    "trackName": "Instrumental",
+    "artistName": "X",
+    "duration": 100,
+    "instrumental": true
+   },
+   "pajar": "X - Instrumental",
+   "duracion": 100,
+   "salida": null
+  },
+  {
+   "r": {
+    "id": 8,
+    "trackName": "Numb",
+    "artistName": "Linkin Park",
+    "albumName": "LinkinParkVEVO",
+    "duration": 187,
+    "plainLyrics": "x"
+   },
+   "pajar": "Linkin Park: Numb",
+   "duracion": 185,
+   "salida": -3
+  },
+  {
+   "r": {
+    "id": 9,
+    "trackName": "Ya",
+    "artistName": "Yo",
+    "albumName": "Z",
+    "duration": 120,
+    "plainLyrics": "x"
+   },
+   "pajar": "yo - ya ya",
+   "duracion": 120,
+   "salida": 0
+  }
+ ]
+}

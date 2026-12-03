@@ -2,6 +2,10 @@
 //! interfaz (apps/studio) es la misma y habla con Rust por `window.imelodyDesktop` (puente.js).
 mod asistente;
 mod claves;
+mod descargas;
+mod herramientas;
+mod letras;
+mod partituras;
 mod sistema;
 mod voz;
 
@@ -86,11 +90,14 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let datos = carpeta_datos(app.handle());
             app.manage(Rutas { datos });
             app.manage(voz::Oido::default());
             abrir_ventana(app.handle())?;
+            partituras::iniciar(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -115,6 +122,24 @@ pub fn run() {
             voz::assistant_transcribe,
             voz::assistant_warm_ear,
             voz::assistant_identify_song,
+            partituras::scores_list,
+            partituras::scores_tools,
+            partituras::scores_read,
+            partituras::scores_add,
+            partituras::scores_add_xml,
+            partituras::scores_import_desktop,
+            partituras::scores_retry,
+            partituras::scores_delete,
+            partituras::scores_reveal,
+            partituras::scores_open_original,
+            descargas::dl_search_scores,
+            descargas::dl_get_score,
+            descargas::dl_fetch_url,
+            descargas::dl_pick_file,
+            descargas::dl_lyrics,
+            descargas::dl_open_search,
+            descargas::dl_open_inbox,
+            descargas::dl_save_text,
         ])
         .build(tauri::generate_context!())
         .expect("no se pudo iniciar iMelody")

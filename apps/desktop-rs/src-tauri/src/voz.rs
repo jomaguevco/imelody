@@ -23,52 +23,14 @@ use tokio::sync::{oneshot, watch, Mutex, Semaphore};
 
 const ELEVEN: &str = "https://api.elevenlabs.io";
 
-/* ---------------- Rutas de las herramientas ---------------- */
-
-/// Python de las herramientas de iMelody (lo instala la app en %LOCALAPPDATA%\iMelody\tools).
-pub fn python() -> PathBuf {
-    herramientas().join("separator").join("Scripts").join("python.exe")
-}
-
-pub fn herramientas() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("iMelody").join("tools")
-}
-
-/// Un script de apps/desktop/tools: el instalado junto a la app o, al desarrollar, el del repositorio.
-pub fn script(app: &AppHandle, nombre: &str) -> PathBuf {
-    if let Ok(r) = app.path().resource_dir() {
-        let p = r.join("tools").join(nombre);
-        if p.exists() {
-            return p;
-        }
-    }
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("desktop").join("tools").join(nombre)
-}
+use crate::herramientas::{self as h, python, script};
 
 fn comando(programa: &Path) -> Command {
     let mut c = Command::new(programa);
     c.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1").kill_on_drop(true);
-    // Sin ventana de consola y con prioridad baja: trabaja igual, pero nunca le quita fluidez a la app.
     #[cfg(windows)]
-    c.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+    c.creation_flags(0x0800_0000 | 0x0000_4000); // sin consola, prioridad baja
     c
-}
-
-/// Lanza un proceso y espera su salida; si falla, el final de su salida de error.
-pub async fn ejecutar(programa: &Path, args: &[&std::ffi::OsStr], limite: Duration) -> Result<String, String> {
-    let mut c = comando(programa);
-    c.args(args).stdin(std::process::Stdio::null());
-    let salida = tokio::time::timeout(limite, c.output())
-        .await
-        .map_err(|_| "El proceso tardó demasiado y se canceló.".to_string())?
-        .map_err(|e| e.to_string())?;
-    if salida.status.success() {
-        return Ok(String::from_utf8_lossy(&salida.stdout).into_owned());
-    }
-    let err = String::from_utf8_lossy(&salida.stderr);
-    let cola: Vec<&str> = err.trim().lines().rev().take(3).collect();
-    let cola: Vec<&str> = cola.into_iter().rev().collect();
-    Err(if cola.is_empty() { format!("Terminó con código {:?}", salida.status.code()) } else { cola.join(" ") })
 }
 
 /* ---------------- Voz: ElevenLabs ---------------- */
@@ -373,7 +335,7 @@ pub fn atender_linea(linea: &str, esperando: &StdMutex<Cola>, listo: &watch::Sen
 }
 
 fn arrancar(app: &AppHandle, num: u64) -> Result<Whisper, String> {
-    let modelos = herramientas().join("whisper-models");
+    let modelos = h::carpeta().join("whisper-models");
     let mut c = comando(&python());
     c.arg(script(app, "stt.py"))
         .arg(&modelos)
@@ -549,7 +511,7 @@ async fn identificar(app: &AppHandle, carpeta: &Path, trozos: &[&[u8]]) -> Resul
     // «reconoció» llegaba roto, también en la versión de Electron).
     let mut args: Vec<&std::ffi::OsStr> = vec!["-I".as_ref(), "-X".as_ref(), "utf8".as_ref(), script.as_os_str()];
     args.extend(archivos.iter().map(|f| f.as_os_str()));
-    let out = ejecutar(&python(), &args, Duration::from_secs(45)).await?;
+    let out = h::ejecutar(&python(), &args, h::con_limite(45)).await?;
     let linea = out.lines().rev().find(|l| l.trim().starts_with('{'));
     Ok(linea.and_then(|l| serde_json::from_str(l).ok()).unwrap_or_else(|| json!({ "ok": false, "error": "Shazam no respondió" })))
 }
@@ -562,9 +524,8 @@ async fn asegurar_shazam() -> Result<(), String> {
         return Ok(());
     }
     let py = python();
-    if ejecutar(&py, &["-c".as_ref(), "import shazamio".as_ref()], Duration::from_secs(60)).await.is_err() {
-        let args: [&std::ffi::OsStr; 5] = ["-m".as_ref(), "pip".as_ref(), "install".as_ref(), "--quiet".as_ref(), "shazamio".as_ref()];
-        ejecutar(&py, &args, Duration::from_secs(600)).await?;
+    if h::ejecutar(&py, &["-c", "import shazamio"], h::con_limite(60)).await.is_err() {
+        h::ejecutar(&py, &["-m", "pip", "install", "--quiet", "shazamio"], h::con_limite(600)).await?;
     }
     *listo = true;
     Ok(())
