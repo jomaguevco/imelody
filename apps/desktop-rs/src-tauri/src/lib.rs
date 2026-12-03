@@ -1,6 +1,7 @@
 //! iMelody de escritorio en Rust (Tauri 2). Sustituye a apps/desktop (Electron) parte por parte: la
 //! interfaz (apps/studio) es la misma y habla con Rust por `window.imelodyDesktop` (puente.js).
 mod asistente;
+mod audiopc;
 mod claves;
 mod descargas;
 mod fonemic;
@@ -143,6 +144,9 @@ pub fn run() {
             descargas::dl_open_search,
             descargas::dl_open_inbox,
             descargas::dl_save_text,
+            audiopc::pc_audio_start,
+            audiopc::pc_audio_stop,
+            audiopc::pc_audio_ping,
             fonemic::phonemic_open,
             fonemic::phonemic_close,
             fonemic::phonemic_status,

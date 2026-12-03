@@ -158,4 +158,114 @@
       },
     },
   };
+
+  /* Lo que suena en el PC («loopback»). En Electron, getDisplayMedia se concedía sin preguntar con el audio del
+     sistema; WebView2 mostraría un selector. Aquí lo captura Rust (WASAPI) y se entrega como un MediaStream con
+     la misma forma: una pista de audio sin procesar y una de imagen vacía (la interfaz la descarta). Varias
+     capturas a la vez comparten una sola; al parar la última pista, se para. */
+  const WORKLET = `class P extends AudioWorkletProcessor {
+    constructor() {
+      super(); this.q = []; this.at = 0; this.n = 0; this.max = sampleRate * 2 * 0.3;
+      this.port.onmessage = (e) => {
+        this.q.push(e.data); this.n += e.data.length;
+        while (this.n > this.max && this.q.length > 1) { this.n -= this.q.shift().length - this.at; this.at = 0; }
+      };
+    }
+    process(_i, out) {
+      const L = out[0][0], R = out[0][1] || L;
+      for (let i = 0; i < L.length; i++) {
+        const b = this.q[0];
+        if (!b) { L[i] = 0; R[i] = 0; continue; }
+        L[i] = b[this.at]; R[i] = b[this.at + 1]; this.at += 2; this.n -= 2;
+        if (this.at >= b.length) { this.q.shift(); this.at = 0; }
+      }
+      return true;
+    }
+  }
+  registerProcessor('imelody-pc-audio', P);`;
+  let pc = null; // { ready: Promise<{ctx, dest, id}>, users }
+  const pcOpen = () => {
+    if (pc) return pc.ready;
+    const me = { users: 0 };
+    me.ready = (async () => {
+      const C = t().core;
+      const canal = new C.Channel();
+      let node = null;
+      canal.onmessage = (buf) => {
+        if (node && buf instanceof ArrayBuffer) node.port.postMessage(new Float32Array(buf), [buf]);
+      };
+      const info = await invoke('pc_audio_start', { canal });
+      let ctx = null;
+      try {
+        ctx = new AudioContext({ sampleRate: info.rate });
+        const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
+        try {
+          await ctx.audioWorklet.addModule(url);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+        node = new AudioWorkletNode(ctx, 'imelody-pc-audio', { numberOfInputs: 0, outputChannelCount: [2] });
+        const dest = ctx.createMediaStreamDestination();
+        node.connect(dest);
+        void ctx.resume().catch(() => {});
+        // Rust para la captura si la página deja de dar señales (al recargar, por ejemplo).
+        const ping = setInterval(() => void invoke('pc_audio_ping', { id: info.id }).catch(() => {}), 2000);
+        return { ctx, dest, id: info.id, ping };
+      } catch (e) {
+        void invoke('pc_audio_stop', { id: info.id }).catch(() => {});
+        void ctx?.close().catch(() => {});
+        throw e;
+      }
+    })();
+    me.ready.catch(() => {
+      if (pc === me) pc = null;
+    });
+    pc = me;
+    return me.ready;
+  };
+  const pcRelease = (me) => {
+    if (--me.users > 0) return;
+    if (pc === me) pc = null;
+    void me.ready.then(({ ctx, id, ping }) => {
+      clearInterval(ping);
+      void invoke('pc_audio_stop', { id }).catch(() => {});
+      void ctx.close().catch(() => {});
+    }, () => {});
+  };
+  // Una página recargada no hereda la captura de la anterior.
+  void invoke('pc_audio_stop', {}).catch(() => {});
+  const md = navigator.mediaDevices;
+  const originalDisplay = md?.getDisplayMedia?.bind(md);
+  if (md) {
+    md.getDisplayMedia = async (constraints) => {
+      if (!constraints || !constraints.audio) {
+        if (originalDisplay) return originalDisplay(constraints);
+        throw new DOMException('No disponible', 'NotSupportedError');
+      }
+      const ready = pcOpen();
+      const me = pc;
+      me.users++;
+      let shared;
+      try {
+        shared = await ready;
+      } catch (e) {
+        me.users--;
+        throw new DOMException(e instanceof Error ? e.message : String(e), 'NotReadableError');
+      }
+      const audio = shared.dest.stream.getAudioTracks()[0].clone();
+      let released = false;
+      const stopAudio = audio.stop.bind(audio);
+      audio.stop = () => {
+        stopAudio();
+        if (!released) {
+          released = true;
+          pcRelease(me);
+        }
+      };
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 2;
+      const video = canvas.captureStream(1).getVideoTracks()[0];
+      return new MediaStream([video, audio]);
+    };
+  }
 })();
