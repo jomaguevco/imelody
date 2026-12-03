@@ -10,7 +10,8 @@ const normal = (el) => {
   while (w.nextNode()) if (w.currentNode.nodeType === 8 || w.currentNode.textContent === '') quitar.push(w.currentNode);
   quitar.forEach((n) => n.remove());
   c.querySelectorAll('*').forEach((e) => {
-    const attrs = [...e.attributes].map((a) => [a.name, a.name === 'style' ? e.style.cssText : a.value]).sort();
+    // `selected` en <option> lo pone el port a propósito (el valor del select se conserva al rehacer la lista).
+    const attrs = [...e.attributes].filter((a) => !(e.tagName === 'OPTION' && a.name === 'selected')).map((a) => [a.name, a.name === 'style' ? e.style.cssText : a.value]).sort();
     [...e.attributes].forEach((a) => e.removeAttribute(a.name));
     attrs.forEach(([k, v]) => e.setAttribute(k, v));
   });
