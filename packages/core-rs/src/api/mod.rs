@@ -4,6 +4,13 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 
+mod arrange;
+mod dsp;
+mod listen;
+mod melody_song;
+mod score;
+mod songs;
+mod tab;
 mod theory;
 
 pub struct Args<'a>(pub &'a [Value]);
@@ -33,7 +40,7 @@ pub fn ok<T: Serialize>(v: T) -> Result<Value, String> {
 
 /// Cada módulo devuelve `None` si la función no es suya.
 type Modulo = fn(&str, &Args) -> Option<Result<Value, String>>;
-const MODULOS: &[Modulo] = &[theory::call];
+const MODULOS: &[Modulo] = &[theory::call, melody_song::call, tab::call, listen::call, dsp::call, score::call, songs::call, arrange::call];
 
 pub fn call(nombre: &str, args: &[Value]) -> Result<Value, String> {
     let a = Args(args);

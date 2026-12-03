@@ -3,7 +3,9 @@
 //
 // Cada archivo de casos: export default (C) => [[nombreFuncion, ...args], ...]
 // y opcionalmente export const extra = { nombre: (C) => (...args) => valor } para lo que no es una
-// función simple de @imelody/core (p. ej. la secuencia de un RNG, que en TS es un objeto con métodos).
+// función simple de @imelody/core (p. ej. la secuencia de un RNG, que en TS es un objeto con métodos),
+// y export const tolerancia = { nombre: 1e-6 } para relajar la comparación numérica de una función
+// (solo cuando la diferencia es de redondeo de coma flotante, nunca para tapar un error de lógica).
 // Uso: node paridad/generar.mjs [modulo]   (antes: npm run build en packages/core)
 import fs from 'node:fs';
 import * as C from '../../core/dist/index.js';
@@ -45,7 +47,8 @@ for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.mjs')).sort()) {
       r = { error: true };
       errores++;
     }
-    res.push({ f: fn, args: entrada, ...r });
+    const tol = mod.tolerancia?.[fn];
+    res.push({ f: fn, args: entrada, ...r, ...(tol ? { tol } : {}) });
   }
   fs.writeFileSync(new URL(`${nombre}.json`, out), JSON.stringify(res));
   console.log(`${nombre}: ${res.length} casos (${errores} con error esperado)`);

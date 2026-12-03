@@ -3,8 +3,13 @@
 //!
 //! Cada módulo replica la ruta de su archivo TS (theory/note.ts → theory/note.rs). `api::call` expone
 //! todo por nombre de función de TS con argumentos JSON: lo usan las pruebas y el puente WASM.
+pub mod analysis;
 pub mod api;
 pub mod melody;
+pub mod score;
+pub mod song;
+pub mod songs;
+pub mod tab;
 pub mod theory;
 
 #[cfg(feature = "wasm")]

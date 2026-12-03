@@ -1,14 +1,14 @@
 //! Paridad con @imelody/core (TS): cada caso de tests/paridad/*.json se ejecutó en TS (paridad/generar.mjs);
-//! Rust tiene que dar lo mismo. Números con tolerancia relativa 1e-9; una clave ausente equivale a null.
+//! Rust tiene que dar lo mismo. Números con tolerancia relativa 1e-9 (o la `tol` del caso); una clave ausente equivale a null.
 use std::path::Path;
 
 use serde_json::Value;
 
-fn iguales(a: &Value, b: &Value, ruta: &str, dif: &mut Vec<String>) {
+fn iguales(a: &Value, b: &Value, ruta: &str, tol: f64, dif: &mut Vec<String>) {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => {
             let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
-            if (x - y).abs() > 1e-9 * x.abs().max(y.abs()).max(1.0) {
+            if (x - y).abs() > tol * x.abs().max(y.abs()).max(1.0) {
                 dif.push(format!("{ruta}: TS {x} ≠ Rust {y}"));
             }
         }
@@ -18,7 +18,7 @@ fn iguales(a: &Value, b: &Value, ruta: &str, dif: &mut Vec<String>) {
                 return;
             }
             for (i, (p, q)) in x.iter().zip(y).enumerate() {
-                iguales(p, q, &format!("{ruta}[{i}]"), dif);
+                iguales(p, q, &format!("{ruta}[{i}]"), tol, dif);
             }
         }
         (Value::Object(x), Value::Object(y)) => {
@@ -26,7 +26,7 @@ fn iguales(a: &Value, b: &Value, ruta: &str, dif: &mut Vec<String>) {
             claves.sort();
             claves.dedup();
             for k in claves {
-                iguales(x.get(k).unwrap_or(&Value::Null), y.get(k).unwrap_or(&Value::Null), &format!("{ruta}.{k}"), dif);
+                iguales(x.get(k).unwrap_or(&Value::Null), y.get(k).unwrap_or(&Value::Null), &format!("{ruta}.{k}"), tol, dif);
             }
         }
         _ if a == b => {}
@@ -52,6 +52,10 @@ fn paridad_con_typescript() {
     for p in archivos.iter().filter(|p| p.extension().is_some_and(|e| e == "json")) {
         let casos: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
         let modulo = p.file_stem().unwrap().to_string_lossy().to_string();
+        // PARIDAD=modulo prueba solo ese archivo de casos.
+        if std::env::var("PARIDAD").is_ok_and(|m| !m.is_empty() && m != modulo) {
+            continue;
+        }
         let mut del_modulo = 0;
         for (i, c) in casos.iter().enumerate() {
             total += 1;
@@ -65,7 +69,7 @@ fn paridad_con_typescript() {
                 (false, Err(e)) => fallos.push(format!("{etiqueta}: Rust falló: {e}")),
                 (false, Ok(v)) => {
                     let mut dif = Vec::new();
-                    iguales(&c["out"], &v, "", &mut dif);
+                    iguales(&c["out"], &v, "", c["tol"].as_f64().unwrap_or(1e-9), &mut dif);
                     if !dif.is_empty() {
                         fallos.push(format!("{etiqueta}: {}", dif.iter().take(3).cloned().collect::<Vec<_>>().join(" | ")));
                     }
