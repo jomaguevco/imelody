@@ -35,20 +35,17 @@ Ejemplo terminado: `src/secciones/escalas.rs` (port de `ScalePanel.tsx`).
 - Valores de JS (`JsValue`) en `StoredValue::new_local`, no en señales.
 - Señales que cambian desde JS (callbacks de audio/MIDI): `js::cb1(move |v| señal.set(...))`.
 
-## Probar (obligatorio, sin tocar la pantalla del usuario)
-```
-cd apps/studio-rs && ./build.sh            # WASM → apps/studio/public/ui-rs
-cd ../studio && npx vite build             # dist/ con rs.html
-cd ../studio-rs && node probar.mjs pruebas/<seccion>.js
-```
-`probar.mjs` abre `rs.html` en un Edge **headless** con perfil temporal y su propio puerto (puedes pasar uno:
-`node probar.mjs prueba.js 4711`) y ejecuta tu script (ver `pruebas/escalas.js`, `pruebas/humo.js`). Escribe
-`pruebas/<seccion>.js`: interactúa con la sección (clics por DOM, `ayuda.elegir` para selects), comprueba lo que se
-pinta y que `errores` quede vacío. Compara con la versión React: `rs.html` con tu sección y la isla original se
-pueden ver lado a lado cambiando temporalmente `abierta()`… o más simple, abre `index.html` (la app React entera) en
-otra prueba y compara textos/estructura. **Nunca** muevas el ratón ni uses el teclado del sistema; nada de
-herramientas que controlen el escritorio. Lo que solo funciona en la app de escritorio (micrófono, ventana de Dyli,
-archivos) se deja indicado en el informe para probarlo en la app.
+## Probar: SIN abrir nada
+**Prohibido** lanzar `probar.mjs`, Edge, `vite preview`/`vite dev`, la app de escritorio o cualquier ventana o
+servidor: el usuario trabaja en su PC y se quejó de las ventanas. Las pruebas las ejecuta el coordinador en una sola
+instancia de la app de escritorio (`APP=9333 node probar.mjs pruebas/<seccion>.js`).
 
-Al terminar: `pruebas/humo.js` también debe pasar (todas las secciones pintan, 0 errores), y `cargo build` sin
-warnings en tus archivos.
+Tu parte:
+- `cargo build --target wasm32-unknown-unknown` sin errores ni warnings en tus archivos; `npx tsc --noEmit` en
+  `apps/studio` si tocaste `islands.tsx`.
+- Escribe `pruebas/<seccion>.js` (sin ejecutarlo): interactúa con la sección (clics por DOM, `ayuda.elegir` para
+  selects, `ayuda.tab`, `ayuda.seccion`, `ayuda.esperar`), devuelve lo que se pinta y, si puedes, compáralo con la
+  versión React cargando `index.html` en un iframe oculto (ver `pruebas/instrumentos.js`, `pruebas/melodias.js`).
+  Ojo: corre dentro de la app real (biblioteca real del usuario); no borres ni cambies datos guardados del usuario.
+- **Nunca** muevas el ratón ni uses el teclado del sistema. Lo que solo funciona con hardware (micrófono, MIDI) se
+  deja indicado en el informe.
