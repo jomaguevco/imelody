@@ -234,6 +234,120 @@ const islas = {
       },
     };
   },
+  /**
+   * «Explorar» en Rust (apps/studio-rs/src/secciones/explorar): las piezas de React que aún no tienen port propio.
+   * `pieza(nombre, el, props)` monta FollowTab, LeadSheetView o PianoFall (las partes de SongParts) y devuelve
+   * { update(props), unmount() }. `cancionVideo(cbs)` es la canción de un vídeo (useVideoSong + useLyrics) sin nada a
+   * la vista: `cbs.estado` recibe { status, audioReady, playing, position, duration, analysis, meta } en cada cambio y
+   * `cbs.compases` los compases de la grabación (SongBar[]). Devuelve { poner({ id, letra }), toggle, pause, seek,
+   * getBeat, getPosition, letra(el | null, props), instrumentos(el | null, props), cerrar }: `letra` e `instrumentos`
+   * pintan LyricsChords y VideoInstruments (con SectionCardFlat) dentro de `el`, con el estado de esa canción.
+   */
+  explorar: {
+    pieza(nombre: 'FollowTab' | 'LeadSheetView' | 'PianoFall', el: HTMLElement, props: Record<string, unknown> = {}) {
+      const root = createRoot(el);
+      let actuales = props;
+      let C: Comp | null = null;
+      let fuera = false;
+      const pintar = () => {
+        if (C && !fuera) root.render(<C {...actuales} />);
+      };
+      const carga: Promise<unknown> =
+        nombre === 'FollowTab'
+          ? import('./components/FollowTab').then((m) => m.FollowTab)
+          : nombre === 'LeadSheetView'
+            ? import('./components/LeadSheetView').then((m) => m.LeadSheetView)
+            : import('./components/PianoFall').then((m) => m.PianoFall);
+      void carga.then((c) => {
+        C = c as Comp;
+        pintar();
+      });
+      return {
+        update(p: Record<string, unknown>) {
+          actuales = { ...actuales, ...p };
+          pintar();
+        },
+        unmount() {
+          fuera = true;
+          queueMicrotask(() => root.unmount());
+        },
+      };
+    },
+    cancionVideo(cbs: Partial<Record<'estado' | 'compases', (v: unknown) => void>>) {
+      const root = createRoot(document.createElement('div'));
+      type Hueco = { el: HTMLElement; props: Record<string, unknown> } | null;
+      let opciones: { id: string | null; letra: boolean } = { id: null, letra: false };
+      let letra: Hueco = null;
+      let instrumentos: Hueco = null;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const ref: { vs: any } = { vs: null };
+      let cerrada = false;
+      let Puente: Comp | null = null;
+      const pintar = () => {
+        if (!cerrada && Puente) root.render(<Puente />);
+      };
+      void Promise.all([
+        import('./useVideoSong'),
+        import('./components/LyricsChords'),
+        import('./components/VideoInstruments'),
+        import('./components/SectionCard'),
+        import('@imelody/core'),
+        import('react-dom'),
+      ]).then(([v, l, vi, sc, core, dom]) => {
+        if (cerrada) return;
+        Puente = () => {
+          const vs = v.useVideoSong(opciones.id);
+          ref.vs = vs;
+          const lyricsState = l.useLyrics(vs.status === 'ready' && opciones.letra ? opciones.id : null);
+          const chords = React.useMemo(() => (vs.analysis?.bars?.length ? core.barChordSegments(vs.analysis.bars, core.simplifyChord) : []), [vs.analysis]);
+          const { status, audioReady, playing, position, duration } = vs;
+          const analysis = !!vs.analysis;
+          const meta = !!vs.meta;
+          React.useEffect(() => cbs.estado?.({ status, audioReady, playing, position, duration, analysis, meta }), [status, audioReady, playing, position, duration, analysis, meta]);
+          React.useEffect(() => cbs.compases?.(vs.timeline), [vs.timeline]);
+          return (
+            <>
+              {letra && dom.createPortal(<l.LyricsChords lyricsState={lyricsState} chords={chords} position={vs.position} onSeek={vs.seek} {...letra.props} />, letra.el)}
+              {instrumentos &&
+                vs.analysis &&
+                vs.meta &&
+                dom.createPortal(
+                  <sc.SectionCardFlat.Provider value={true}>
+                    <vi.VideoInstruments songId={opciones.id ?? undefined} analysis={vs.analysis} stems={vs.meta.stems} notes={vs.notes} position={vs.position} onSeek={vs.seek}
+                      playing={vs.playing} getPosition={vs.getPosition} songInstruments={vs.instruments} title="" {...instrumentos.props} />
+                  </sc.SectionCardFlat.Provider>,
+                  instrumentos.el,
+                )}
+            </>
+          );
+        };
+        pintar();
+      });
+      return {
+        poner(o: { id: string | null; letra: boolean }) {
+          opciones = o;
+          pintar();
+        },
+        toggle: () => ref.vs?.toggle(),
+        pause: () => ref.vs?.pause(),
+        seek: (t: number) => ref.vs?.seek(t),
+        getBeat: (): number | null => ref.vs?.getBeat() ?? null,
+        getPosition: (): number => ref.vs?.getPosition() ?? 0,
+        letra(el: HTMLElement | null, props: Record<string, unknown> = {}) {
+          letra = el ? { el, props } : null;
+          pintar();
+        },
+        instrumentos(el: HTMLElement | null, props: Record<string, unknown> = {}) {
+          instrumentos = el ? { el, props } : null;
+          pintar();
+        },
+        cerrar() {
+          cerrada = true;
+          queueMicrotask(() => root.unmount());
+        },
+      };
+    },
+  },
 };
 
 declare global {
