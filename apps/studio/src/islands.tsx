@@ -253,6 +253,7 @@ const islas = {
   mascotFocus: (on: boolean) => mascot.focus(on),
   /** Entradas de audio para elegir el micrófono del piano (listAudioInputs de @imelody/audio). */
   listAudioInputs: () => import('@imelody/audio').then((a) => a.listAudioInputs()),
+  /**
    * «Explorar» en Rust (apps/studio-rs/src/secciones/explorar): las piezas de React que aún no tienen port propio.
    * `pieza(nombre, el, props)` monta FollowTab, LeadSheetView o PianoFall (las partes de SongParts) y devuelve
    * { update(props), unmount() }. `cancionVideo(cbs)` es la canción de un vídeo (useVideoSong + useLyrics) sin nada a
