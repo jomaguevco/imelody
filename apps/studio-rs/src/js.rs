@@ -80,3 +80,18 @@ pub fn cb3(f: impl Fn(JsValue, JsValue, JsValue) + 'static) -> JsValue {
 pub fn to_js_value(v: &JsValue) -> serde_json::Value {
     serde_wasm_bindgen::from_value(v.clone()).unwrap_or(serde_json::Value::Null)
 }
+
+/// Un número como lo escribe `String(n)` en JS (sin «.0» en los enteros, mismos decimales).
+/// Ojo: `JsString::from(JsValue número)` no convierte: solo cambia el tipo y luego falla al pasarlo a `String`.
+pub fn numero_texto(v: f64) -> String {
+    js_sys::Number::from(v).to_string_with_radix(10).map(String::from).unwrap_or_else(|_| v.to_string())
+}
+
+/// `String(v)` de JS para cualquier valor (errores, números, objetos…).
+pub fn string_js(v: &JsValue) -> String {
+    if let Some(t) = v.as_string() {
+        return t;
+    }
+    let f: js_sys::Function = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("String")).map(Into::into).unwrap_or_else(|_| js_sys::Function::new_no_args(""));
+    f.call1(&JsValue::NULL, v).ok().and_then(|t| t.as_string()).unwrap_or_default()
+}

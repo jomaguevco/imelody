@@ -29,7 +29,7 @@ pub fn mensaje_error(e: &JsValue, otro: impl FnOnce() -> String) -> String {
 
 /// `String(e)`.
 pub fn texto_js(e: &JsValue) -> String {
-    js_sys::JsString::from(e.clone()).into()
+    crate::js::string_js(e)
 }
 
 /// melodyToMidi, downloadMidi, renderMelodyToWav y downloadWav de @imelody/audio.

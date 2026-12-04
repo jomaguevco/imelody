@@ -67,7 +67,7 @@ pub fn rejilla_guardada() -> f64 {
 }
 
 fn texto_numero(v: f64) -> String {
-    js_sys::JsString::from(JsValue::from_f64(v)).into()
+    js::numero_texto(v)
 }
 
 struct Grabacion {

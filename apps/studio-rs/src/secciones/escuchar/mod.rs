@@ -220,7 +220,7 @@ fn bemoles(k: &Key) -> bool {
 
 /// `String(n)` de JS.
 fn num(x: f64) -> String {
-    js_sys::JsString::from(JsValue::from_f64(x)).into()
+    js::numero_texto(x)
 }
 
 /* ---------------- Estado compartido con las piezas ---------------- */

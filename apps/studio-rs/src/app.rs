@@ -322,9 +322,9 @@ pub fn App() -> impl IntoView {
                     </select>
                 </div>
                 <div class="tb-group tb-zoom" title="Tamaño de la interfaz (Ctrl + y Ctrl −)">
-                    <button class="tb-icon" on:click=move |_| paso_zoom(-1) disabled=move || zoom.get() <= ZOOMS[0] aria-label="Hacer más pequeño">"A−"</button>
+                    <button class="tb-icon" on:click=move |_| paso_zoom(-1) disabled=move || { zoom.get() <= ZOOMS[0] } aria-label="Hacer más pequeño">"A−"</button>
                     <span class="tb-zoom-value">{move || format!("{} %", (zoom.get() * 100.0 + 0.5).floor())}</span>
-                    <button class="tb-icon" on:click=move |_| paso_zoom(1) disabled=move || zoom.get() >= ZOOMS[ZOOMS.len() - 1] aria-label="Hacer más grande">"A+"</button>
+                    <button class="tb-icon" on:click=move |_| paso_zoom(1) disabled=move || { zoom.get() >= ZOOMS[ZOOMS.len() - 1] } aria-label="Hacer más grande">"A+"</button>
                 </div>
                 <div class="tb-group tb-volume" title=move || format!("Volumen general: {} %", (volumen.get() * 100.0 + 0.5).floor())>
                     <button class="tb-icon" on:click=move |_| cambiar_volumen(if volumen.get_untracked() > 0.0 { 0.0 } else { ultimo_volumen.get_value() })
