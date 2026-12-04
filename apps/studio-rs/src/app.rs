@@ -412,7 +412,7 @@ pub fn App() -> impl IntoView {
 /// Timbres del reproductor (INSTRUMENTS de @imelody/audio).
 fn sonidos() -> Vec<(String, String)> {
     let lista = js::get(&js::islas(), "instruments");
-    js_sys::Array::from(&lista)
+    crate::js::lista(&lista)
         .iter()
         .map(|i| (js::get(&i, "id").as_string().unwrap_or_default(), js::get(&i, "label").as_string().unwrap_or_default()))
         .collect()

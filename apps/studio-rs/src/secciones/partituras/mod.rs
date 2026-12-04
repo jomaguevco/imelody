@@ -359,7 +359,7 @@ pub fn Partituras(ctx: Ctx) -> impl IntoView {
             let res = match r {
                 Err(e) => Err(mensaje(&e)),
                 Ok(p) => {
-                    let pages: Vec<String> = js_sys::Array::from(&p).iter().filter_map(|x| x.as_string()).collect();
+                    let pages: Vec<String> = crate::js::lista(&p).iter().filter_map(|x| x.as_string()).collect();
                     cargar(pages, &meta)
                 }
             };

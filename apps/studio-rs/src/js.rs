@@ -95,3 +95,8 @@ pub fn string_js(v: &JsValue) -> String {
     let f: js_sys::Function = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("String")).map(Into::into).unwrap_or_else(|_| js_sys::Function::new_no_args(""));
     f.call1(&JsValue::NULL, v).ok().and_then(|t| t.as_string()).unwrap_or_default()
 }
+
+/// `Array.from(v)` sin lanzar con `null`/`undefined` (lista vacía): lo que llega de los puentes de JS puede faltar.
+pub fn lista(v: &JsValue) -> Array {
+    if v.is_null() || v.is_undefined() { Array::new() } else { Array::from(v) }
+}

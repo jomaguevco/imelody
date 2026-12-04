@@ -34,7 +34,7 @@ struct Mapa {
 }
 
 fn numeros(v: &JsValue) -> Vec<i32> {
-    js_sys::Array::from(v).iter().filter_map(|x| x.as_f64()).map(|x| x as i32).collect()
+    crate::js::lista(v).iter().filter_map(|x| x.as_f64()).map(|x| x as i32).collect()
 }
 
 #[component]

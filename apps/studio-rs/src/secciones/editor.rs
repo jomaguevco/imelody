@@ -156,7 +156,7 @@ pub fn Editor(ctx: Ctx) -> impl IntoView {
             top_line_y: n("topLineY"),
             line_spacing: n("lineSpacing"),
             stave_end_x: n("staveEndX"),
-            note_xs: js_sys::Array::from(&js::get(&l, "noteXs")).iter().filter_map(|x| x.as_f64()).collect(),
+            note_xs: crate::js::lista(&js::get(&l, "noteXs")).iter().filter_map(|x| x.as_f64()).collect(),
         }));
     });
 

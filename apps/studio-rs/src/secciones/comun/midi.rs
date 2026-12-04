@@ -48,7 +48,7 @@ impl EstadoMidi {
 
 pub fn leer_estado(manager: &JsValue) -> EstadoMidi {
     let Ok(s) = js::call(manager, "getState", &[]) else { return EstadoMidi::default() };
-    let ports = js_sys::Array::from(&js::get(&s, "ports"))
+    let ports = crate::js::lista(&js::get(&s, "ports"))
         .iter()
         .map(|p| Puerto {
             name: js::get(&p, "name").as_string().unwrap_or_default(),
@@ -57,13 +57,13 @@ pub fn leer_estado(manager: &JsValue) -> EstadoMidi {
         })
         .collect();
     let held = js::get(&s, "held");
-    let held = if held.is_undefined() { vec![] } else { js_sys::Array::from(&held).iter().filter_map(|m| m.as_f64()).map(|m| m as i32).collect() };
+    let held = { crate::js::lista(&held).iter().filter_map(|m| m.as_f64()).map(|m| m as i32).collect() };
     let cc_obj = js::get(&s, "cc");
     let cc = if cc_obj.is_object() {
         js_sys::Object::entries(cc_obj.unchecked_ref())
             .iter()
             .filter_map(|e| {
-                let e = js_sys::Array::from(&e);
+                let e = crate::js::lista(&e);
                 let k = e.get(0).as_string()?.parse::<i32>().ok()?;
                 Some((k, e.get(1).as_f64().unwrap_or(0.0)))
             })

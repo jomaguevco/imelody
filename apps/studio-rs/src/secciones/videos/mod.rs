@@ -88,7 +88,7 @@ fn reemplazar(s: &str, re: &str, por: &str) -> String {
 
 /// El mensaje de un error de una promesa (sin el «Error invoking remote method …» de Electron).
 fn mensaje(e: &JsValue) -> String {
-    let m = if e.is_instance_of::<js_sys::Error>() { js::get(e, "message").as_string().unwrap_or_default() } else { js_sys::JsString::from(e.clone()).into() };
+    let m = if e.is_instance_of::<js_sys::Error>() { js::get(e, "message").as_string().unwrap_or_default() } else { js::string_js(e) };
     reemplazar(&m, "^Error invoking remote method '[^']+': (Error: )?", "")
 }
 
@@ -1242,7 +1242,7 @@ pub fn Videos(ctx: Ctx) -> impl IntoView {
             }
             .await;
             if let Err(e) = r {
-                let m = if e.is_instance_of::<js_sys::Error>() { js::get(&e, "message").as_string().unwrap_or_default() } else { js_sys::JsString::from(e).into() };
+                let m = if e.is_instance_of::<js_sys::Error>() { js::get(&e, "message").as_string().unwrap_or_default() } else { js::string_js(&e) };
                 say(&format!("No se pudo preparar: {m}"), None);
             }
             analisis::forget_background(&id);
@@ -1402,7 +1402,7 @@ pub fn Videos(ctx: Ctx) -> impl IntoView {
                 }
                 loading.try_set(None);
                 working.try_set(None);
-                let m = if e.is_instance_of::<js_sys::Error>() { js::get(&e, "message").as_string().unwrap_or_default() } else { js_sys::JsString::from(e).into() };
+                let m = if e.is_instance_of::<js_sys::Error>() { js::get(&e, "message").as_string().unwrap_or_default() } else { js::string_js(&e) };
                 error.try_set(Some(m));
             }
         });

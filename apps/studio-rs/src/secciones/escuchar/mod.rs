@@ -191,7 +191,7 @@ fn elegir_dispositivo(lista: &[Dispositivo]) -> Option<Dispositivo> {
 }
 
 fn lista_dispositivos(v: &JsValue) -> Vec<Dispositivo> {
-    js_sys::Array::from(v)
+    crate::js::lista(v)
         .iter()
         .map(|d| Dispositivo { id: js::get(&d, "id").as_string().unwrap_or_default(), label: js::get(&d, "label").as_string().unwrap_or_default() })
         .collect()
@@ -561,7 +561,7 @@ pub fn Escuchar(ctx: Ctx) -> impl IntoView {
         let t = js::get(&frame, "timeMs").as_f64().unwrap_or(0.0);
         let peak_db = js::get(&frame, "peakDb").as_f64().unwrap_or(-120.0);
         let canal_frame = js::get(&frame, "channel").as_f64().unwrap_or(0.0) as usize;
-        let picos: Vec<f64> = js_sys::Array::from(&js::get(&frame, "channelPeaksDb")).iter().map(|v| v.as_f64().unwrap_or(-120.0)).collect();
+        let picos: Vec<f64> = crate::js::lista(&js::get(&frame, "channelPeaksDb")).iter().map(|v| v.as_f64().unwrap_or(-120.0)).collect();
         let samples: Vec<f64> = js::get(&frame, "samples").unchecked_into::<js_sys::Float32Array>().to_vec().into_iter().map(f64::from).collect();
         let inst = instrumento.get_untracked();
 
