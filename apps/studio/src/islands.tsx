@@ -367,6 +367,46 @@ const islas = {
       };
     },
   },
+  /**
+   * «Tocar libre» (Escuchar) en Rust: lo que aún es JS de ListenPanel, TakeRecorder y MelodyCoach. La entrada de
+   * audio (LiveInput: dispositivo, canal, muestra en WAV y el reloj de la toma), la toma con metrónomo
+   * (scheduleTake), los MIDI, FL Studio (desktop.ts, flScript.ts) y el volumen. El análisis de cada frame lo hace
+   * Rust (imelody-core).
+   */
+  escuchar: () =>
+    Promise.all([import('@imelody/audio'), import('./desktop'), import('./flScript'), import('./masterVolume'), import('./usePlayer')]).then(
+      ([a, d, f, v, u]) => ({
+        soportado: a.isLiveInputSupported(),
+        nuevaEntrada: () => new a.LiveInput(),
+        /** `e instanceof LiveInputError ? e.kind : 'unknown'`. */
+        tipoError: (e: unknown) => (e instanceof a.LiveInputError ? e.kind : 'unknown'),
+        listAudioInputs: a.listAudioInputs,
+        onAudioDevicesChanged: a.onAudioDevicesChanged,
+        isFakeMic: a.isFakeMic,
+        encodePcm16Wav: a.encodePcm16Wav,
+        downloadWav: a.downloadWav,
+        progressionToMidi: a.progressionToMidi,
+        melodyToMidi: a.melodyToMidi,
+        takeToMidi: a.takeToMidi,
+        scheduleTake: a.scheduleTake,
+        /** Las grabaciones del instrumento elegido, si ya están cargadas (las tomas suenan con él). */
+        muestrasToma: () => {
+          const set = a.sampleSetOf(player.instrument);
+          return set ? a.loadedSampleSet(set) : null;
+        },
+        cargarMuestrasToma: () => {
+          const set = a.sampleSetOf(player.instrument);
+          if (set) a.loadSampleSet(set).catch(() => {/* sin muestras suena un sintetizador */});
+        },
+        adaptarMidis: (midis: number[]) => a.adaptMidisForInstrument(player.instrument, midis),
+        volumen: () => v.perceptualGain(v.getMasterVolume()),
+        nuevoContexto: () => new AudioContext({ latencyHint: 'interactive' }),
+        sendToFlStudio: d.sendToFlStudio,
+        buildPianoRollScript: f.buildPianoRollScript,
+        guitarVoicing: f.guitarVoicing,
+        STOP_PLAYBACK_EVENT: u.STOP_PLAYBACK_EVENT,
+      }),
+    ),
 };
 
 declare global {

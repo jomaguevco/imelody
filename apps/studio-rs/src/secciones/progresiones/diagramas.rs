@@ -54,7 +54,7 @@ pub fn acorde_en(c: &Chord, kind: &str, compacto: bool) -> AnyView {
 const DIAG_ROWS: i32 = 4;
 
 /// Diagrama de acorde (digitación vertical, estilo cifrado). Etiquetas: nombre de nota.
-fn diagrama(inst: &StringInstrument, shape: &ChordShape, h: &Highlight) -> AnyView {
+pub fn diagrama(inst: &StringInstrument, shape: &ChordShape, h: &Highlight) -> AnyView {
     let cuerdas = inst.strings.len() as f64;
     let (col_gap, row_gap, pad_l, pad_r, pad_t, pad_b) = (26.0, 28.0, 42.0, 16.0, 30.0, 22.0);
     let width = pad_l + (cuerdas - 1.0) * col_gap + pad_r;

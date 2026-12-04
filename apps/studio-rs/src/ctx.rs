@@ -88,15 +88,18 @@ impl Ctx {
 
     /* ---- Para las islas de React (props de JS) ---- */
 
+    #[allow(dead_code)]
     pub fn clave_js(self) -> JsValue {
         js::to_js(&self.clave.get())
     }
     pub fn cb_ir(self, t: &'static str) -> JsValue {
         js::cb0(move || self.ir(t))
     }
+    #[allow(dead_code)]
     pub fn cb_error(self) -> JsValue {
         js::cb1(move |m| self.aviso.set(m.as_string()))
     }
+    #[allow(dead_code)]
     pub fn cb_elegir_clave(self) -> JsValue {
         js::cb1(move |k| {
             if let Ok(k) = serde_wasm_bindgen::from_value::<Key>(k) {
