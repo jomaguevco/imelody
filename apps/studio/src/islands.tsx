@@ -407,6 +407,110 @@ const islas = {
         STOP_PLAYBACK_EVENT: u.STOP_PLAYBACK_EVENT,
       }),
     ),
+  /**
+   * «Vídeos» en Rust (apps/studio-rs/src/secciones/videos): lo que sigue en JS.
+   * - `analizar(req, onProgress)`: el análisis de una canción entera en su hilo aparte (mediaAnalysis.worker.ts, el
+   *   mismo de VideoPanel); `req` es un MediaAnalysisRequest y sus Float32Array se transfieren.
+   * - `mascota`: el store de Dyli (status, cheer, react, say). `alVolumen(cb)`: onMasterVolume (promesa de la baja).
+   * - `dyli()`: registerVideoControl, takePendingCommand y bestTitleMatch (mascot/dyliCommands.ts).
+   * - `piezas(cbs)`: useLyrics del vídeo abierto sin nada a la vista (`cbs.estado` recibe { letra } = si hay letra).
+   *   Devuelve { poner({ id, letra }), letra(el | null, props), cantar(el | null, props), instrumentos(el | null,
+   *   props), cerrar }: pintan LyricsChords (con ese useLyrics), SingPractice (con su letra, sus palabras y `voiced` de
+   *   `props.voz`, la pista de voz descomprimida) y VideoInstruments (con SectionCardFlat) dentro de `el`.
+   */
+  videos: {
+    analizar(req: Record<string, unknown>, onProgress: (p: number) => void): Promise<unknown> {
+      return new Promise((resolve, reject) => {
+        const worker = new Worker(new URL('./mediaAnalysis.worker.ts', import.meta.url), { type: 'module' });
+        worker.onerror = (ev) => {
+          worker.terminate();
+          reject(new Error(ev.message || 'error en el análisis'));
+        };
+        worker.onmessage = (e: MessageEvent<{ progress?: number; result?: unknown }>) => {
+          if (e.data.progress !== undefined) onProgress(e.data.progress);
+          if (e.data.result) {
+            worker.terminate();
+            resolve(e.data.result);
+          }
+        };
+        const bufs = ['harmonic', 'bass', 'guitar', 'drums', 'vocals'].map((k) => req[k]).filter((x): x is Float32Array => x instanceof Float32Array).map((x) => x.buffer);
+        worker.postMessage(req, bufs);
+      });
+    },
+    mascota: {
+      status: (key: string, text: string | null, progress: number | null = null) => mascot.status(key, text, progress),
+      cheer: (text?: string) => mascot.cheer(text),
+      react: (kind: Parameters<typeof mascot.react>[0]) => mascot.react(kind),
+      say: (text: string, ms?: number) => mascot.say(text, ms),
+    },
+    alVolumen: (cb: (v: number) => void) => import('./masterVolume').then((m) => m.onMasterVolume(cb)),
+    dyli: () => import('./mascot/dyliCommands'),
+    piezas(cbs: Partial<Record<'estado', (v: unknown) => void>>) {
+      const root = createRoot(document.createElement('div'));
+      type Hueco = { el: HTMLElement; props: Record<string, unknown> } | null;
+      let opciones: { id: string | null; letra: boolean } = { id: null, letra: false };
+      const huecos: Record<'letra' | 'cantar' | 'instrumentos', Hueco> = { letra: null, cantar: null, instrumentos: null };
+      let cerrada = false;
+      let Puente: Comp | null = null;
+      const pintar = () => {
+        if (!cerrada && Puente) root.render(<Puente />);
+      };
+      void Promise.all([
+        import('./components/LyricsChords'),
+        import('./components/SingPractice'),
+        import('./components/VideoInstruments'),
+        import('./components/SectionCard'),
+        import('@imelody/core'),
+        import('react-dom'),
+      ]).then(([l, s, vi, sc, core, dom]) => {
+        if (cerrada) return;
+        const Letra = l.LyricsChords as Comp;
+        const Cantar = s.SingPractice as Comp;
+        const Instrumentos = vi.VideoInstruments as Comp;
+        Puente = () => {
+          const lyrics = l.useLyrics(opciones.id, opciones.letra);
+          const hay = !!lyrics.lyrics;
+          React.useEffect(() => cbs.estado?.({ letra: hay }), [hay]);
+          const words = React.useMemo(() => (lyrics.lyrics ? lyrics.lyrics.segments.flatMap((sg) => sg.words.map((w) => ({ start: w.start, end: w.end }))) : undefined), [lyrics.lyrics]);
+          const lines = React.useMemo(() => (lyrics.lyrics ? core.lyricsDataLines(lyrics.lyrics) : []), [lyrics.lyrics]);
+          const voz = (huecos.cantar?.props.voz ?? null) as AudioBuffer | null;
+          const voiced = React.useMemo(() => (voz ? core.voiceActivity(voz.getChannelData(0), voz.sampleRate) : null), [voz]);
+          const { letra, cantar, instrumentos } = huecos;
+          return (
+            <>
+              {letra && dom.createPortal(<Letra lyricsState={lyrics} {...letra.props} />, letra.el)}
+              {cantar && dom.createPortal(<Cantar {...cantar.props} lyrics={lines} words={words} voiced={voiced} />, cantar.el)}
+              {instrumentos &&
+                dom.createPortal(
+                  <sc.SectionCardFlat.Provider value={true}>
+                    <Instrumentos key={String(instrumentos.props.songId ?? '')} {...instrumentos.props} />
+                  </sc.SectionCardFlat.Provider>,
+                  instrumentos.el,
+                )}
+            </>
+          );
+        };
+        pintar();
+      });
+      const hueco = (k: 'letra' | 'cantar' | 'instrumentos') => (el: HTMLElement | null, props: Record<string, unknown> = {}) => {
+        huecos[k] = el ? { el, props } : null;
+        pintar();
+      };
+      return {
+        poner(o: { id: string | null; letra: boolean }) {
+          opciones = o;
+          pintar();
+        },
+        letra: hueco('letra'),
+        cantar: hueco('cantar'),
+        instrumentos: hueco('instrumentos'),
+        cerrar() {
+          cerrada = true;
+          queueMicrotask(() => root.unmount());
+        },
+      };
+    },
+  },
 };
 
 declare global {
