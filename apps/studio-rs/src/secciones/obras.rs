@@ -105,7 +105,7 @@ pub(crate) fn from_xml(xml: &str) -> Vec<String> {
 }
 
 /// `videoInstruments`: instrumentos que suenan de verdad en un vídeo.
-fn video_instruments(title: &str, p: Option<&Value>) -> Vec<String> {
+pub(crate) fn video_instruments(title: &str, p: Option<&Value>) -> Vec<String> {
     let mut out: Vec<String> = instruments_in(title).into_iter().filter(|i| i != "voice").collect();
     let mut add = |i: &str| {
         if !out.iter().any(|o| o == i) {
@@ -152,7 +152,7 @@ thread_local! {
     /// Etiquetas de las partituras (lo que se leyó dentro), guardadas en TAGS_KEY.
     static TAGS: RefCell<Option<HashMap<String, Vec<String>>>> = const { RefCell::new(None) };
     /// Lo que suena en cada vídeo (`null`: no se pudo saber).
-    static PLAYS: RefCell<HashMap<String, Value>> = RefCell::new(HashMap::new());
+    pub(crate) static PLAYS: RefCell<HashMap<String, Value>> = RefCell::new(HashMap::new());
 }
 
 pub(crate) fn con_tags<R>(f: impl FnOnce(&mut HashMap<String, Vec<String>>) -> R) -> R {
