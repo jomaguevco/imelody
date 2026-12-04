@@ -92,6 +92,7 @@ impl Ctx {
     pub fn clave_js(self) -> JsValue {
         js::to_js(&self.clave.get())
     }
+    #[allow(dead_code)]
     pub fn cb_ir(self, t: &'static str) -> JsValue {
         js::cb0(move || self.ir(t))
     }

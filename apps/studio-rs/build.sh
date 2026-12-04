@@ -7,6 +7,6 @@ export PATH="$HOME/.cargo/bin:$PATH"
 perfil=release; flag=--release
 if [ "${1:-}" = "--debug" ]; then perfil=debug; flag=; fi
 cargo build --target wasm32-unknown-unknown $flag
-wasm-bindgen --target web --no-typescript --out-dir ../studio/public/ui-rs --out-name imelody_ui \
+wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir ../studio/public/ui-rs --out-name imelody_ui \
   "target/wasm32-unknown-unknown/$perfil/imelody_ui.wasm"
 ls -la ../studio/public/ui-rs
