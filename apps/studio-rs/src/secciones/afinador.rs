@@ -352,7 +352,7 @@ pub fn Afinador(ctx: Ctx) -> impl IntoView {
                     {move || view_.get().map(|v| view! { <span class="tuner-octave">{v.nearest.div_euclid(12) - 1}</span> })}
                 </div>
                 <div class="tuner-sub">
-                    {move || view_.get().map(|v| format!("{} · {:.1} Hz", SOLFEGE[v.nearest.rem_euclid(12) as usize], v.frequency)).unwrap_or_else(|| " ".into())}
+                    {move || view_.get().map(|v| format!("{} · {:.1} Hz", SOLFEGE[v.nearest.rem_euclid(12) as usize], v.frequency)).unwrap_or_else(|| " ".into())}
                 </div>
                 <div class="tuner-scale" aria-label=move || if view_.get().is_some() { format!("{} cents", js_round(needle.get()) + 0.0) } else { "Sin señal".into() }>
                     {[-50, -25, 0, 25, 50].into_iter().map(|c| view! {
