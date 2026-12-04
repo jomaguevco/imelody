@@ -71,6 +71,7 @@ pub fn storage_set(clave: &str, valor: &str) {
     }
 }
 
+#[allow(dead_code)]
 pub fn cb3(f: impl Fn(JsValue, JsValue, JsValue) + 'static) -> JsValue {
     Closure::<dyn Fn(JsValue, JsValue, JsValue)>::new(f).into_js_value()
 }
