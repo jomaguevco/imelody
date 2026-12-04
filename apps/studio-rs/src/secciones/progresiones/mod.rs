@@ -1,7 +1,7 @@
 //! «Progresiones» (port de apps/studio/src/components/ProgressionPanel.tsx). Progresiones para practicar en tu
 //! tonalidad, el catálogo por estilo y ánimo, las tuyas (de Escuchar o de otra pestaña) y crear (teclado MIDI o
 //! grados). «Cómo tocarla» enseña cada acorde en el instrumento elegido.
-mod diagramas;
+pub mod diagramas;
 mod midi;
 
 use std::time::Duration;
