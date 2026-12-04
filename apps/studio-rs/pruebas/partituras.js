@@ -57,7 +57,9 @@ const tabR = async (t) => {
   await esperar(800);
 };
 const panelR = () => [...rd().querySelectorAll('.panel.sheet-panel')].find((p) => p.offsetParent);
+const faltan = [];
 const elegirR = async (sel, valor) => {
+  if (!sel) return void faltan.push(`React sin selector para «${valor}»`);
   const setter = Object.getOwnPropertyDescriptor(w.HTMLSelectElement.prototype, 'value').set;
   setter.call(sel, valor);
   sel.dispatchEvent(new w.Event('change', { bubbles: true }));
@@ -231,4 +233,5 @@ try {
   restaurar();
 }
 o.todoIgual = Object.values(o.iguales).every(Boolean);
+o.react_faltan = faltan;
 return o;

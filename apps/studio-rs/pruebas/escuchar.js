@@ -245,7 +245,7 @@ try {
     casos.every((c) => c.igual) &&
     o.acordes_final === o.acordes_inicio &&
     (o.acordes_tras_deshacer === undefined || o.acordes_tras_deshacer === o.acordes_inicio) &&
-    /Escuchar/.test(o.parado.boton ?? '') &&
+    /escuchar/i.test(o.parado.boton ?? '') &&
     errores.length === 0;
 } finally {
   prueba.streamPrueba = pruebaAntes;

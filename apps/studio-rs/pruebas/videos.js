@@ -186,7 +186,9 @@ try {
     const items = [...rp().querySelectorAll('.video-item')].slice(0, 25).map(canon).join('');
     o.items_iguales = items === rItems;
     o.items_dif = dif(rItems, items);
-    if (elegido) {
+    // El iframe de React no ve window.imelodyDesktop en la app de escritorio: sin vídeos en su lista no hay con qué comparar.
+    o.react_sin_biblioteca = !rp().querySelector('.video-item');
+    if (elegido && !o.react_sin_biblioteca) {
       const re = await recorrer(rp, rd);
       o.comparacion = Object.keys(o.rust).map((k) => [k, o.rust[k] === re[k]]);
       o.diferencias = Object.fromEntries(Object.keys(o.rust).filter((k) => o.rust[k] !== re[k] && typeof o.rust[k] === 'string').map((k) => [k, dif(o.rust[k], re[k] ?? '')]));
