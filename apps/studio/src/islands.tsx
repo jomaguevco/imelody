@@ -234,6 +234,18 @@ const islas = {
       },
     };
   },
+  /**
+   * «MIDI», «Editor» y «Compositor» en Rust: lo que aún es de @imelody/audio (leer .mid, canción a MIDI/WAV, el mapa
+   * del MiniLab 3) y enviar a FL Studio (desktop.ts).
+   */
+  audioExtra: () =>
+    Promise.all([import('@imelody/audio'), import('./desktop')]).then(([a, d]) => ({
+      midiToMelody: a.midiToMelody,
+      songToMidi: a.songToMidi,
+      renderSongToWav: a.renderSongToWav,
+      MINILAB3: a.MINILAB3,
+      sendToFlStudio: d.sendToFlStudio,
+    })),
 };
 
 declare global {

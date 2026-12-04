@@ -1,6 +1,7 @@
 //! Una sección por archivo. Las que aún no están portadas montan su isla de React.
 pub mod afinador;
 pub mod circulo;
+pub mod comun;
 pub mod compositor;
 pub mod descargas;
 pub mod editor;
