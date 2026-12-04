@@ -234,6 +234,13 @@ const islas = {
       },
     };
   },
+  /** «Partituras» en Rust: la partitura dibujada con OpenSheetMusicDisplay (mismas opciones que SheetPanel). */
+  partituraOsmd: (el: HTMLElement, opciones: object) =>
+    import('opensheetmusicdisplay').then((m) => new m.OpenSheetMusicDisplay(el, opciones as ConstructorParameters<typeof m.OpenSheetMusicDisplay>[1])),
+  /** Con las notas cayendo (cascada de piano), Dyli casi se congela. */
+  mascotFocus: (on: boolean) => mascot.focus(on),
+  /** Entradas de audio para elegir el micrófono del piano (listAudioInputs de @imelody/audio). */
+  listAudioInputs: () => import('@imelody/audio').then((a) => a.listAudioInputs()),
 };
 
 declare global {

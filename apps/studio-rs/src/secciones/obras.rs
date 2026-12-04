@@ -63,7 +63,7 @@ fn split_title(t: &str) -> (String, String) {
     }
 }
 
-fn texto(v: &Value, campo: &str) -> String {
+pub(crate) fn texto(v: &Value, campo: &str) -> String {
     v.get(campo).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
@@ -72,7 +72,7 @@ fn regex(patron: &str, flags: &str) -> js_sys::RegExp {
 }
 
 /// `instrumentsIn`: instrumentos que nombra un texto (las expresiones de MY_INSTRUMENTS, de JS).
-fn instruments_in(text: &str) -> Vec<String> {
+pub(crate) fn instruments_in(text: &str) -> Vec<String> {
     let lista = js::get(&js::islas(), "myInstruments");
     let Ok(lista) = lista.dyn_into::<js_sys::Array>() else { return vec![] };
     lista
@@ -83,7 +83,7 @@ fn instruments_in(text: &str) -> Vec<String> {
 }
 
 /// `fromXml` de scoreTags.ts: nombres de las partes, dos pentagramas (piano), letra (voz).
-fn from_xml(xml: &str) -> Vec<String> {
+pub(crate) fn from_xml(xml: &str) -> Vec<String> {
     let re = regex(r"<part-name[^>]*>([^<]*)<\/part-name>", "g");
     let mut nombres = vec![];
     while let Some(m) = re.exec(xml) {
@@ -155,7 +155,7 @@ thread_local! {
     static PLAYS: RefCell<HashMap<String, Value>> = RefCell::new(HashMap::new());
 }
 
-fn con_tags<R>(f: impl FnOnce(&mut HashMap<String, Vec<String>>) -> R) -> R {
+pub(crate) fn con_tags<R>(f: impl FnOnce(&mut HashMap<String, Vec<String>>) -> R) -> R {
     TAGS.with(|t| {
         let mut t = t.borrow_mut();
         let mapa = t.get_or_insert_with(|| js::storage_get(TAGS_KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default());
@@ -163,11 +163,11 @@ fn con_tags<R>(f: impl FnOnce(&mut HashMap<String, Vec<String>>) -> R) -> R {
     })
 }
 
-fn guardar_tags() {
+pub(crate) fn guardar_tags() {
     con_tags(|t| js::storage_set(TAGS_KEY, &serde_json::to_string(t).unwrap_or_else(|_| "{}".into())));
 }
 
-fn tags_of(m: &Value) -> Vec<String> {
+pub(crate) fn tags_of(m: &Value) -> Vec<String> {
     let mut out = instruments_in(&format!("{} {}", texto(m, "title"), texto(m, "source")));
     for i in con_tags(|t| t.get(&texto(m, "id")).cloned().unwrap_or_default()) {
         if !out.contains(&i) {
@@ -177,7 +177,7 @@ fn tags_of(m: &Value) -> Vec<String> {
     out
 }
 
-fn locale_cmp(a: &str, b: &str, locale: Option<&str>) -> std::cmp::Ordering {
+pub(crate) fn locale_cmp(a: &str, b: &str, locale: Option<&str>) -> std::cmp::Ordering {
     let locales = js_sys::Array::new();
     if let Some(l) = locale {
         locales.push(&l.into());
