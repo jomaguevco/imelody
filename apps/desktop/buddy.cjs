@@ -18,6 +18,8 @@ const H = 672; // 580 + 92 de margen abajo para que el slime no se corte (ver .d
 /** ¿La app está delante? (entonces Dyli vive en su barra de arriba) y dónde está su sitio allí (pantalla). */
 const front = { app: false, slot: null };
 /** Atajo global: grabar una idea desde cualquier programa (aunque iMelody no esté delante). */
+/** Igual que LYRA_ENABLED en apps/studio/src/mascot/lyra.ts. */
+const LYRA_ENABLED = false;
 const RECORD_HOTKEY = 'CommandOrControl+Alt+R';
 /** Atajo global: hablarle a Dyli. */
 const TALK_HOTKEY = 'CommandOrControl+Alt+D';
@@ -162,6 +164,8 @@ function sendHotkey(what) {
   target.webContents.send('buddy:hotkey', what);
 }
 function registerHotkeys() {
+  // Lyra apagada por ahora (apps/studio/src/mascot/lyra.ts): Ctrl+Alt+R y Ctrl+Alt+D no se reservan.
+  if (!LYRA_ENABLED) return;
   try {
     globalShortcut.register(RECORD_HOTKEY, () => sendHotkey('record'));
   } catch {

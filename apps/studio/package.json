@@ -15,6 +15,9 @@
     "@imelody/audio": "0.1.0",
     "@imelody/core": "0.1.0",
     "@imelody/notation": "0.1.0",
+    "@spotify/basic-pitch": "^1.0.1",
+    "@tensorflow/tfjs": "^3.21.0",
+    "@tensorflow/tfjs-backend-wasm": "^3.21.0",
     "opensheetmusicdisplay": "^1.9.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

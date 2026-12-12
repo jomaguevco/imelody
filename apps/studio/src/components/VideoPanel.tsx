@@ -313,6 +313,50 @@ function shiftKey<K extends { tonic: { letter: string; accidental: number }; mod
 }
 
 /** Mezcla a mono las pistas indicadas. */
+/** Notas por debajo de esta (C3) cuentan como bajo cuando solo hay la mezcla (medido en el banco: 48 da el mejor tono). */
+const MIX_BASS_SPLIT = 48;
+/** Basic Pitch sobre la mezcla, en un hilo aparte (basicPitch.worker.ts): la canción a mono y 22 050 Hz. */
+async function notesOnDevice(buffer: AudioBuffer, onProgress: (p: number) => void): Promise<[number, number, number, number][]> {
+  const SR = 22050;
+  const ctx = new OfflineAudioContext(1, Math.ceil(buffer.duration * SR), SR);
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  src.connect(ctx.destination);
+  src.start();
+  const audio = (await ctx.startRendering()).getChannelData(0).slice();
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('../basicPitch.worker.ts', import.meta.url), { type: 'module' });
+    // Si deja de avanzar 90 s, se abandona (los acordes salen igual, sin sus notas) y no bloquea la canción.
+    let idle = 0;
+    const fail = (msg: string) => {
+      clearTimeout(idle);
+      worker.terminate();
+      reject(new Error(msg));
+    };
+    const arm = () => {
+      clearTimeout(idle);
+      idle = window.setTimeout(() => fail('Basic Pitch no avanza'), 90_000);
+    };
+    arm();
+    worker.onerror = (ev) => fail(ev.message || 'Basic Pitch');
+    worker.onmessageerror = () => fail('Basic Pitch: mensaje ilegible');
+    worker.onmessage = (e: MessageEvent<import('../basicPitch.worker').BasicPitchReply>) => {
+      const d = e.data;
+      if ('progress' in d) {
+        arm();
+        return onProgress(d.progress);
+      }
+      clearTimeout(idle);
+      worker.terminate();
+      if ('error' in d) reject(new Error(d.error));
+      else resolve(d.notes);
+    };
+    const base = new URL(`${import.meta.env.BASE_URL}models/`, location.href).href;
+    const req: import('../basicPitch.worker').BasicPitchRequest = { audio, modelUrl: `${base}basic-pitch/model.json`, wasmUrl: `${base}tfjs-wasm/` };
+    worker.postMessage(req, [audio.buffer]);
+  });
+}
+
 function monoMix(buffers: AudioBuffer[]): Float32Array | null {
   if (!buffers.length) return null;
   const length = Math.max(...buffers.map((b) => b.length));
@@ -392,6 +436,8 @@ function untilResumed(say?: (msg: string) => void): Promise<void> {
   say?.('En pausa');
   return new Promise((r) => resumeWaiters.push(r));
 }
+/** iMelody en Android (mobile-bridge.js): solo la mezcla, sin enlaces ni pistas separadas. */
+const isMobile = typeof window !== 'undefined' && !!(window as { imelodyMobile?: boolean }).imelodyMobile;
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 type MediaBridge = NonNullable<NonNullable<ReturnType<typeof desktop>>['media']>;
@@ -452,9 +498,27 @@ function analyzeVideo(
     if (!harmonic) return null;
     const bass = monoMix(pick(['bass']));
     const guitar = monoMix(pick(['guitar']));
-    const drums = monoMix(pick(['drums']));
+    // Sin batería separada (Android: solo la mezcla), el pulso sale de la mezcla: si no, quedaban 100 BPM fijos.
+    const realDrums = monoMix(pick(['drums']));
+    const drumsAreMix = !realDrums && !buf.has('drums');
+    const drums = realDrums ?? (drumsAreMix ? harmonic.slice() : null);
     const vocals = monoMix(pick(['vocals']));
     const sampleRate = buf.values().next().value!.sampleRate;
+    // Solo la mezcla (Android) y sin notas de la red del PC: Basic Pitch en el propio dispositivo saca las notas de
+    // la canción entera; las graves hacen de bajo (marcan la raíz) y el resto afina los acordes.
+    let harmonyFinal = harmonyNotes;
+    let bassFinal = bassNotes;
+    // Solo en Android: en el PC hay pistas y notas de la red propia, y Electron (file://) no deja cargar el modelo.
+    if (isMobile && drumsAreMix && !harmonyNotes.length && !bassNotes) {
+      const mixBuf = buf.get('other') ?? buf.values().next().value!;
+      hooks.onWorking?.('Escuchando las notas de la canción (en este dispositivo)…');
+      const notes = await notesOnDevice(mixBuf, (p) => { for (const l of listeners) l(p * 0.5); }).catch(() => null);
+      hooks.onWorking?.(null);
+      if (notes?.length) {
+        harmonyFinal = notes.filter((n) => n[2] >= MIX_BASS_SPLIT && n[2] <= 84);
+        bassFinal = notes.filter((n) => n[2] < MIX_BASS_SPLIT);
+      }
+    }
     // Pulsos y compases de la red neuronal (beats.json; la primera vez tarda unos segundos en la GPU).
     hooks.onWorking?.('La red neuronal busca el pulso y los compases…');
     const nb = await bridge.beats?.(id).catch(() => null);
@@ -473,7 +537,7 @@ function analyzeVideo(
           resolve(e.data.result);
         }
       };
-      const request: MediaAnalysisRequest = { sampleRate, harmonic, bass, bassNotes, harmonyNotes: harmonyNotes.length ? harmonyNotes : null, guitar, drums, vocals, neuralBeats };
+      const request: MediaAnalysisRequest = { sampleRate, harmonic, bass, bassNotes: bassFinal, harmonyNotes: harmonyFinal.length ? harmonyFinal : null, guitar, drums, drumsAreMix, vocals, neuralBeats };
       worker.postMessage(request, [harmonic.buffer, ...(bass ? [bass.buffer] : []), ...(guitar ? [guitar.buffer] : []), ...(drums ? [drums.buffer] : []), ...(vocals ? [vocals.buffer] : [])]);
     });
     analysisCache.set(id, result);
@@ -507,6 +571,9 @@ function NotAsked({ what, onAsk }: { what: string; onAsk?: () => void }) {
 
 export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOpenExplore, onOpenScore, onShow, openRequest, onReturnWorks }: { openRequest?: { id: string; n: number; tab?: string } | null; onReturnWorks?: () => void; active?: boolean; onOpenProgressions: () => void; onOpenTabs?: () => void; onOpenExplore?: (songId?: string) => void; onOpenScore?: (id: string) => void; onShow?: () => void }) {
   const bridge = desktop()?.media;
+  /** La sección se ve (para que el reloj no trabaje escondido y en pausa). */
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const [items, setItems] = useState<MediaMeta[]>([]);
   const [url, setUrl] = useState('');
   /** Pegar del portapapeles el enlace copiado (18-nov): lo pone en el campo y se abre «¿Qué quieres analizar?». */
@@ -532,7 +599,8 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   /** Buscar en la lista y qué mostrar (con 100+ vídeos, sin esto no se encontraba nada). */
   const [query, setQuery] = useState('');
   // 18-nov: por defecto, solo los vídeos donde suena tu instrumento («Yo toco»).
-  const [listFilter, setListFilter] = useState<'mine' | 'all' | 'busy' | 'failed'>('mine');
+  // Sin «qué suena en cada vídeo» (Android: no separa pistas) ese filtro escondería las canciones nuevas: todos.
+  const [listFilter, setListFilter] = useState<'mine' | 'all' | 'busy' | 'failed'>(() => (desktop()?.media?.plays ? 'mine' : 'all'));
   const [myInst] = useMyInstrument();
   const playsOf = useVideoPlays(items.filter((m) => m.status === 'ready').map((m) => m.id));
   /** Vídeo pendiente de confirmar que se quita (antes la × lo borraba al momento, con horas de análisis). */
@@ -600,6 +668,8 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   const [addedToExplore, setAddedToExplore] = useState(false);
   /** La pestaña del vídeo (se recuerda). */
   const [vtab, setVtabState] = useState<VideoTab>(() => {
+    // En el teléfono solo hay la mezcla: acordes, tono y tempo (partitura, letra, karaoke y pistas necesitan el PC).
+    if (isMobile) return 'chords';
     try {
       const v = localStorage.getItem('imelody.video.tab');
       return VIDEO_TABS.some((t) => t.id === v) ? (v as VideoTab) : 'chords';
@@ -608,6 +678,8 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
     }
   });
   const setVtab = (t: VideoTab) => {
+    // En el teléfono solo existe Acordes (venga de donde venga la petición: Obras, enlaces…).
+    if (isMobile) t = 'chords';
     setVtabState(t);
     try {
       localStorage.setItem('imelody.video.tab', t);
@@ -616,6 +688,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
     }
   };  // Al cambiar «Yo toco»: la voz va al karaoke; los demás, a su instrumento (el karaoke no está en su menú).
   useEffect(() => {
+    if (isMobile) return;
     if (myInst === 'voice' && (vtab === 'chords' || vtab === 'scores')) setVtab('sing');
     else if (myInst !== 'voice' && vtab === 'sing') setVtab('scores');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -995,10 +1068,13 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
   useEffect(() => {
     let raf = 0;
     let last = 0;
+    let lastTick = 0;
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       const player = playerRef.current;
       if (!player) return;
+      // Escondida (otra sección) y en pausa: no hay nada que mover (antes se recalculaba igual en cada fotograma).
+      if (!player.playing && !activeRef.current) return;
       // La línea de acordes se mueve en cada fotograma (fluida); el resto de la vista, 30 veces
       // por segundo, que basta para que letra y acordes vayan a la par sin cargar el equipo.
       const ph = playheadRef.current;
@@ -1009,7 +1085,10 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
       // Cantando, el karaoke lleva su propio reloj a 60+ fps: el resto de la página (partituras,
       // tablaturas, batería…) se repinta solo 4 veces por segundo para no robarle fotogramas.
       const every = viewRef.current === 'sing' ? 1000 : 33;
-      if (now - last < 33) return;
+      // 30 veces por segundo como mucho (antes dependía de `last`, que cantando solo cambia cada segundo: entonces
+      // esto corría en todos los fotogramas y le quitaba fluidez al karaoke).
+      if (now - lastTick < 33) return;
+      lastTick = now;
       player.tick();
       // La duración llega cuando el audio ya cargó: antes se leía al dibujar y se quedaba en 0:00 (y la barra de
       // tiempo sin recorrido) hasta pulsar ▶.
@@ -1413,19 +1492,23 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
       {!openId && <h2>Vídeos y canciones</h2>}
       {!openId && (
       <p className="hint">
-        Pega un enlace o elige un archivo: se separan los instrumentos y salen acordes, letra y karaoke. Usa solo vídeos
-        que tengas derecho a descargar.
+        {isMobile
+          ? 'Elige una canción o un vídeo del dispositivo: salen sus acordes, tonalidad y tempo aquí mismo, sin internet. Separar instrumentos, letra y karaoke necesitan iMelody para PC.'
+          : 'Pega un enlace o elige un archivo: se separan los instrumentos y salen acordes, letra y karaoke. Usa solo vídeos que tengas derecho a descargar.'}
       </p>
       )}
       {!openId && (
       <>
       <div className="row">
+        {/* En el teléfono no se descargan enlaces (no se separan pistas): solo archivos del dispositivo. */}
+        {!isMobile && <>
         <input type="text" placeholder="Pega un enlace: https://www.youtube.com/watch?v=…" value={url} onChange={(e) => { setUrl(e.target.value); if (e.target.value.trim()) setFiles([]); }} style={{ flex: '1 1 320px' }}
           onKeyDown={(e) => { if (e.key === 'Enter' && canAnalyze) void analyzeNew(); }} />
         <button className="btn ghost paste-btn" onClick={() => void pasteLink()} title="Pegar el enlace que copiaste">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1" /><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" /></svg>
           Pegar enlace
         </button>
+        </>}
         {canPickFiles
           ? <button className="btn ghost" onClick={() => void pickFiles()}>＋ Archivo de mi PC…</button>
           : <button className="btn ghost" onClick={() => void bridge.addFile()}>＋ Archivo de mi PC…</button>}
@@ -1526,9 +1609,11 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
                     ) : (
                       <div className="video-item-actions">
                         {m.status === 'failed' && <button className="btn small" onClick={() => void bridge.retry(m.id)}>Reintentar</button>}
+{!isMobile && (
                         <button className="icon-btn" onClick={() => void bridge.reveal(m.id)} title="Abrir la carpeta con las pistas" aria-label={`Carpeta de ${m.title}`}>
                           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
                         </button>
+                        )}
                         <button className="icon-btn" onClick={() => setConfirmDel(m.id)} title="Quitar este vídeo" aria-label={`Quitar ${m.title}`}>
                           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M9 7V4h6v3" /></svg>
                         </button>
@@ -1567,7 +1652,7 @@ export function VideoPanel({ active = true, onOpenProgressions, onOpenTabs, onOp
           {open?.status === 'ready' && (
             <div className="video-head-row">
               <div className="video-tabs" role="tablist" aria-label="Apartados del vídeo">
-                {(myInst === 'voice' ? (['sing', 'lyrics', 'scores', 'stems'] as VideoTab[]) : (['scores', 'chords', 'lyrics', 'stems'] as VideoTab[])).map((id) => VIDEO_TABS.find((x) => x.id === id)!).map((t) => (
+                {(isMobile ? (['chords'] as VideoTab[]) : myInst === 'voice' ? (['sing', 'lyrics', 'scores', 'stems'] as VideoTab[]) : (['scores', 'chords', 'lyrics', 'stems'] as VideoTab[])).map((id) => VIDEO_TABS.find((x) => x.id === id)!).map((t) => (
                   <button key={t.id} role="tab" aria-selected={vtab === t.id} className={`video-tab ${vtab === t.id ? 'active' : ''}`} onClick={() => setVtab(t.id)} title={t.hint}>
                     {t.id === 'scores' ? (myInst === 'voice' ? 'Melodía' : instrumentInfo(myInst).label) : t.label}
                   </button>

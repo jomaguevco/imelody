@@ -46,6 +46,8 @@ export interface MediaAnalysisRequest {
   /** La guitarra sola, para su tablatura. */
   guitar: Float32Array | null;
   drums: Float32Array | null;
+  /** `drums` es la canción entera (Android, sin separar): sirve para el tempo, no para transcribir la batería. */
+  drumsAreMix?: boolean;
   vocals: Float32Array | null;
   /** Pulsos y comienzos de compás de la red «Beat This!» (s): mandan sobre los de la batería. */
   neuralBeats?: { beats: number[]; downbeats: number[]; meter?: number } | null;
@@ -89,7 +91,7 @@ function frameAt(signal: Float32Array, end: number, size: number, out: Float32Ar
 }
 
 self.onmessage = (event: MessageEvent<MediaAnalysisRequest>) => {
-  const { sampleRate, harmonic, bass, bassNotes, harmonyNotes, guitar, drums, vocals, neuralBeats } = event.data;
+  const { sampleRate, harmonic, bass, bassNotes, harmonyNotes, guitar, drums, drumsAreMix, vocals, neuralBeats } = event.data;
   const harmonyCursor = { i: 0 };
   // Notas del bajo ordenadas, para saber cuál suena en cada momento.
   const bassSorted = bassNotes?.length ? [...bassNotes].sort((a, b) => a[0] - b[0]) : null;
@@ -196,7 +198,7 @@ self.onmessage = (event: MessageEvent<MediaAnalysisRequest>) => {
   }
   // 5. La batería pieza a pieza.
   let drumResult: MediaAnalysisResult['drums'] = null;
-  if (drums) {
+  if (drums && !drumsAreMix) {
     const strokes = transcribeDrums(drums, sampleRate);
     if (strokes.length >= 16) {
       const patterns = drumBars(strokes, chords.bars, 4);

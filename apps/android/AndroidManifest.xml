@@ -14,12 +14,9 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
-    <!-- Dyli fuera de la app: burbuja sobre otras apps, con aviso fijo (servicio en primer plano) -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Lyra apagada por ahora (11-dic-2026): sin burbuja sobre otras apps ni su servicio en primer plano. Para volver
+         a tenerla: SYSTEM_ALERT_WINDOW, FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE, FOREGROUND_SERVICE_SPECIAL_USE,
+         POST_NOTIFICATIONS y el <service> BuddyService (están en el historial de git), y LYRA = true en MainActivity. -->
 
     <uses-feature android:name="android.software.midi" android:required="false" />
 
@@ -41,25 +38,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Compartir un enlace (YouTube, navegador…) con iMelody: va a «Vídeos y canciones» -->
-            <intent-filter android:label="Analizar en iMelody">
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
+            <!-- (11-dic) Sin «Analizar en iMelody» al compartir enlaces: en el teléfono no se descargan ni separan. -->
         </activity>
         <activity
             android:name=".MicActivity"
             android:label="Micro para el PC"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
-        <service
-            android:name=".BuddyService"
-            android:exported="false"
-            android:foregroundServiceType="microphone|specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Asistente flotante (Lyra) que acompaña al usuario fuera de la app" />
-        </service>
     </application>
 </manifest>

@@ -14,6 +14,7 @@
  * Reposa solo (sin halo, y si lo dejas un rato se duerme). Un clic despliega sus opciones en media luna; al
  * pasar el ratón, cada una dice qué hace. Se arrastra cogiéndolo. Las zonas vacías dejan pasar los clics.
  */
+import { LYRA_ENABLED } from './lyra';
 import { type DyliSkin, DYLI_SKINS, getDyliSkin, onDyliSkin, setDyliSkin } from './skin';
 import { afterStartup } from '../startup';
 import { dropsState, setDrops } from './drops';
@@ -409,7 +410,12 @@ const ICONS = {
  * - `docked`: dentro de la app (abajo del menú lateral), mientras la app está abierta;
  * - sin `docked`: la ventana flotante del escritorio, que solo se abre al cerrar la app.
  */
-export function DesktopBuddy({ docked = false }: { docked?: boolean } = {}) {
+/** Lyra apagada (mascot/lyra.ts): no se monta nada, ni escucha «Hola, Lyra», ni atajos. */
+export function DesktopBuddy(props: { docked?: boolean } = {}) {
+  return LYRA_ENABLED ? <LyraBuddy {...props} /> : null;
+}
+
+function LyraBuddy({ docked = false }: { docked?: boolean } = {}) {
   /** Menú desplegado (los círculos) y función abierta (su tarjeta). Por defecto: solo Dyli, sin halo. */
   const awake = true;
   const [menu, setMenu] = useState(false);

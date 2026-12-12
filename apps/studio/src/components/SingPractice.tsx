@@ -1,4 +1,5 @@
 import { mascot } from '../mascot/store';
+import { LYRA_ENABLED } from '../mascot/lyra';
 import { KARAOKE_ACTIVE_KEY, karaokeSignalChanged } from '../mascot/karaokeSignal';
 import { type DyliPose, dyliBallFrames, dyliPictureURL, type DyliBallFrames } from '../mascot/portrait';
 import { SKIN_PALETTE, getDyliSkin } from '../mascot/skin';
@@ -368,6 +369,7 @@ export function SingPractice({
   const dyliShownAt = useRef(-1e9);
   const showDyli = useCallback((pose: DyliPose, important: boolean) => {
     const img = dyliRef.current;
+    if (!LYRA_ENABLED) return;
     const now = performance.now();
     if (!img || now - dyliShownAt.current < (important ? 1200 : 6000)) return;
     dyliShownAt.current = now;
@@ -402,7 +404,7 @@ export function SingPractice({
     // Las estampas de Dyli se pintan ya (una vez, en 3D) para que mostrarlas al cantar no cueste nada.
     const pre = window.setTimeout(() => {
       const px = Math.round(DYLI_PX * Math.min(2, window.devicePixelRatio || 1));
-      for (const p of ['happy', 'laugh', 'sad', 'cry', 'wow'] as const) dyliPictureURL(px, p);
+      if (LYRA_ENABLED) for (const p of ['happy', 'laugh', 'sad', 'cry', 'wow'] as const) dyliPictureURL(px, p);
     }, 50);
     const id = window.setInterval(beat, 4000);
     return () => {
@@ -724,7 +726,8 @@ export function SingPractice({
     // Dyli como bola: sus fotogramas se pintan una vez aquí (después, cada fotograma solo copia una imagen).
     let dyliFrames: DyliBallFrames | null = null;
     try {
-      dyliFrames = dyliBallFrames(Math.round(DYLI_BALL * Math.min(2, window.devicePixelRatio || 1)));
+      // Sin Lyra (mascot/lyra.ts), la bola de neón de siempre.
+      dyliFrames = LYRA_ENABLED ? dyliBallFrames(Math.round(DYLI_BALL * Math.min(2, window.devicePixelRatio || 1))) : null;
     } catch {
       dyliFrames = null;
     }
@@ -1879,7 +1882,7 @@ export function SingPractice({
                 <span className="muted"> · {singerName} {summary.score.toLocaleString('es')} · {duoName} {friendSummary.score.toLocaleString('es')} ({Math.round(friendSummary.accuracy * 100)} % afinado, {'★'.repeat(friendSummary.stars)})</span>
               </div>
             )}
-            <img className="sing-dyli-end" alt="" aria-hidden src={dyliPictureURL(Math.round(150 * Math.min(2, window.devicePixelRatio || 1)), summary.stars >= 4 ? 'laugh' : summary.stars >= 3 ? 'happy' : 'cry')} />
+            {LYRA_ENABLED && <img className="sing-dyli-end" alt="" aria-hidden src={dyliPictureURL(Math.round(150 * Math.min(2, window.devicePixelRatio || 1)), summary.stars >= 4 ? 'laugh' : summary.stars >= 3 ? 'happy' : 'cry')} />}
             <div className="sing-stars">{'★'.repeat(summary.stars)}<span>{'★'.repeat(5 - summary.stars)}</span></div>
             <div className="sing-who-sang">{singerName}</div>
             <div className="sing-total">{summary.score.toLocaleString('es')} puntos</div>
@@ -2112,7 +2115,7 @@ export function SingPractice({
                 <b>Misma wifi.</b> El móvil tiene que estar en la misma red que este PC.
               </li>
               <li>
-                <b>Escanea el código</b> con la cámara (iPhone o Android). Se abre «Lyra Mic» con la sala ya puesta.
+                <b>Escanea el código</b> con la cámara (iPhone o Android). Se abre el micrófono de iMelody con la sala ya puesta.
               </li>
               <li>
                 <b>Si sale «La conexión no es privada»</b>: es normal, el certificado es el de tu propio PC. En iPhone toca{' '}
@@ -2127,7 +2130,7 @@ export function SingPractice({
                 ¿Sin cámara? Escribe <b className="phone-url">{phoneUrl?.replace(/\/\?.*$/, '')}</b>
               </span>
               <span>
-                App Android «Lyra Mic» · código <b className="phone-code-big">{phoneRoom.code}</b>
+                App Android iMelody → «Micro para el PC» · código <b className="phone-code-big">{phoneRoom.code}</b>
               </span>
             </div>
           </div>

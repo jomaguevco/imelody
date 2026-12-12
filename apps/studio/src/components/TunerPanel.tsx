@@ -1,4 +1,5 @@
 import { Mascot } from '../mascot/Mascot';
+import { LYRA_ENABLED } from '../mascot/lyra';
 import { type MascotState, mascot } from '../mascot/store';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TUNINGS, fromMidi, type ListenInstrument, type FrameAnalysis } from '@imelody/core';
@@ -174,9 +175,11 @@ export function TunerPanel({ active }: { active: boolean }) {
       {input.error && <p className="listen-warning">{input.error}</p>}
 
       <div className={`tuner-display ${inTune ? 'ok' : close ? 'close' : view ? 'off' : 'idle'}`}>
-        <div className="tuner-mascot">
-          <Mascot size={150} getState={() => tunerState.current} beats={false} />
-        </div>
+        {LYRA_ENABLED && (
+          <div className="tuner-mascot">
+            <Mascot size={150} getState={() => tunerState.current} beats={false} />
+          </div>
+        )}
         <div className="tuner-note">
           <span className="tuner-letter">{view ? NAMES[((view.nearest % 12) + 12) % 12] : '—'}</span>
           {view && <span className="tuner-octave">{Math.floor(view.nearest / 12) - 1}</span>}

@@ -51,7 +51,8 @@ function tabGroups(inst: MyInstrument): { title: string; tabs: { id: Tab; label:
   ];
   if (info.tuning && inst !== 'violin') library.push({ id: 'tabs', label: 'Tablaturas' });
   // Partituras, tablaturas y letras con acordes de internet o de un archivo (para cualquier instrumento).
-  library.push({ id: 'downloads', label: 'Descargar' });
+  // En Android no hay descargador (solo avisaba de que falta el PC): la sección no se ofrece.
+  if (!(window as { imelodyMobile?: boolean }).imelodyMobile) library.push({ id: 'downloads', label: 'Descargar' });
   return [
     { title: info.label, tabs: play },
     { title: 'Biblioteca', tabs: library },

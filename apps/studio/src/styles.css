@@ -2984,3 +2984,6 @@ html.dyli-window .dyli-deskpop .dyli-say {
 .chord-sheet-line pre { margin: 0; font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-size: inherit; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chord-sheet-chords { color: var(--accent-2); font-weight: 700; }
 .chord-sheet-lyric { color: var(--text); }
+
+/* Lyra apagada (mascot/lyra.ts): sin mascota, el afinador de la interfaz en Rust no deja su hueco vacío. */
+.tuner-mascot:has(> .isla-ic:empty) { display: none; }

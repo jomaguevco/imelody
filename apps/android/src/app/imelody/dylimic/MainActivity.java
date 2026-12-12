@@ -143,7 +143,11 @@ public class MainActivity extends Activity {
      * Como la ventanita del escritorio: con el permiso «Mostrar sobre otras apps», Dyli vive en BuddyService y te
      * acompaña aunque salgas de iMelody. Sin el permiso, flota solo dentro de la app (y se ofrece activarlo una vez).
      */
+    /** Lyra apagada por ahora (11-dic-2026): sin burbuja ni Lyra flotante. Igual que LYRA_ENABLED en mascot/lyra.ts. */
+    static final boolean LYRA = false;
+
     void showBuddy() {
+        if (!LYRA) return;
         if (Settings.canDrawOverlays(this)) {
             closeBuddy();
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
@@ -483,6 +487,15 @@ public class MainActivity extends Activity {
         try {
             byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
             String safe = name.replaceAll("[\\\\/:*?\"<>|]", "_");
+            if (android.os.Build.VERSION.SDK_INT < 29) {
+                // Android 8 y 9 no tienen MediaStore.Downloads: la carpeta de la app en Descargas (sin pedir permisos).
+                java.io.File dir = new java.io.File(c.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "iMelody");
+                if (!dir.isDirectory() && !dir.mkdirs()) return "";
+                try (OutputStream o = new java.io.FileOutputStream(new java.io.File(dir, safe))) {
+                    o.write(bytes);
+                }
+                return "Android/data/" + c.getPackageName() + "/files/Download/iMelody/" + safe;
+            }
             ContentValues v = new ContentValues();
             v.put(MediaStore.MediaColumns.DISPLAY_NAME, safe);
             v.put(MediaStore.MediaColumns.MIME_TYPE, mime == null || mime.isEmpty() ? "application/octet-stream" : mime);
@@ -553,7 +566,7 @@ public class MainActivity extends Activity {
                             return false;
                         }
                         showBuddy();
-                        return true;
+                        return LYRA;
                     });
                 case "buddy.isOpen":
                     return onUi(() -> buddy != null || BuddyService.running());

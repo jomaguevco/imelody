@@ -8,6 +8,7 @@
  *
  * Cada sección que se porta a Rust deja de montarse aquí; cuando no quede ninguna, este archivo se va.
  */
+import { LYRA_ENABLED } from './mascot/lyra';
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { INSTRUMENTS } from '@imelody/audio';
@@ -164,7 +165,7 @@ const islas = {
       let root: Root | null = null;
       let fuera = false;
       void import('./mascot/Mascot').then(({ Mascot }) => {
-        if (fuera) return;
+        if (fuera || !LYRA_ENABLED) return;
         root = createRoot(el);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         root.render(<Mascot size={size} getState={() => estado as any} beats={false} />);

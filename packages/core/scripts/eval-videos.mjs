@@ -4,7 +4,7 @@
 //   node packages/core/scripts/eval-videos.mjs packages/core/dist/index.js [filtro]
 // IMELODY_VIDEOS cambia la carpeta de canciones.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -52,14 +52,43 @@ function frameAt(signal, end, size, out) {
 }
 
 /** El mismo análisis que mediaAnalysis.worker.ts (pasos 1–3). */
+// IMELODY_EVAL_MODE: «full» (pistas separadas + notas de la red, como el PC), «stems» (pistas sin la red)
+// o «mix» (la canción entera sin separar, como en el teléfono).
+const MODE = process.env.IMELODY_EVAL_MODE ?? 'full';
 export function analyze(song, opts = {}) {
-  const g = decode(song, 'guitar'), p = decode(song, 'piano'), o = decode(song, 'other');
-  const harmonic = new Float32Array(g.length);
-  for (let i = 0; i < g.length; i++) harmonic[i] = (g[i] + (p[i] ?? 0) + (o[i] ?? 0)) / 3;
-  const drums = decode(song, 'drums');
-  const bassNotes = notes(song, 'bass');
-  const gNotes = notes(song, 'guitar') ?? [];
-  const pNotes = notes(song, 'piano') ?? [];
+  // «novocals»: la mezcla sin la voz (lo que daría un quitavoces perfecto); «nodrums»: sin la batería.
+  const sumOf = (list) => {
+    const parts = list.map((s) => decode(song, s));
+    const out = new Float32Array(Math.max(...parts.map((x) => x.length)));
+    for (const x of parts) for (let i = 0; i < x.length; i++) out[i] += x[i];
+    return out;
+  };
+  // «mixbp»: la mezcla y las notas de Basic Pitch sacadas de la mezcla (IMELODY_EVAL_NOTES = carpeta con <hash>.json
+  // y <hash>.json.name), como podría hacerlo el teléfono sin separar pistas.
+  const mix = MODE === 'mix' || MODE === 'novocals' || MODE === 'nodrums' || MODE === 'mixbp';
+  let mixNotes = null;
+  if (MODE === 'mixbp') {
+    const dir = process.env.IMELODY_EVAL_NOTES;
+    for (const f of (readdirSync(dir)).filter((x) => x.endsWith('.name'))) {
+      if (readFileSync(join(dir, f), 'utf8').trim() === song && existsSync(join(dir, f.slice(0, -5)))) mixNotes = JSON.parse(readFileSync(join(dir, f.slice(0, -5)), 'utf8')).notes;
+    }
+    if (!mixNotes) throw new Error('sin notas de la mezcla');
+  }
+  let harmonic, g;
+  if (MODE === 'mix' || MODE === 'mixbp') harmonic = g = decode(song, 'mix');
+  else if (MODE === 'novocals') harmonic = g = sumOf(['guitar', 'piano', 'other', 'bass', 'drums']);
+  else if (MODE === 'nodrums') harmonic = g = sumOf(['guitar', 'piano', 'other', 'bass', 'vocals']);
+  else {
+    g = decode(song, 'guitar');
+    const p = decode(song, 'piano'), o = decode(song, 'other');
+    harmonic = new Float32Array(g.length);
+    for (let i = 0; i < g.length; i++) harmonic[i] = (g[i] + (p[i] ?? 0) + (o[i] ?? 0)) / 3;
+  }
+  const drums = mix ? decode(song, 'mix') : decode(song, 'drums');
+  const neural = MODE === 'full';
+  const bassNotes = neural ? notes(song, 'bass') : mixNotes ? mixNotes.filter((n) => n[2] < Number(process.env.IMELODY_EVAL_BASS ?? 48)) : null;
+  const gNotes = neural ? notes(song, 'guitar') ?? [] : mixNotes ? mixNotes.filter((n) => n[2] >= Number(process.env.IMELODY_EVAL_BASS ?? 48) && n[2] <= Number(process.env.IMELODY_EVAL_TOP ?? 84)) : [];
+  const pNotes = neural ? notes(song, 'piano') ?? [] : [];
   const harmonyNotes = (opts.harmonyNotes ?? [...gNotes, ...pNotes]).slice().sort((x, y) => x[0] - y[0]);
   const bassSorted = bassNotes?.length ? [...bassNotes].sort((a, b) => a[0] - b[0]) : null;
   let bassPtr = 0;

@@ -46,7 +46,7 @@
     ['haz clic', 'toca'],
   ];
   // Botones que en la tablet no hacen nada útil (se esconden enteros).
-  var HIDE_BUTTONS = ['Importar del escritorio', 'Abrir carpeta para nuevas', 'Original', 'FL Studio', 'Preparar para arrastrar', 'Arrástrame a FL Studio', 'Escuchar el PC', '● Grabar para iMelody'];
+  var HIDE_BUTTONS = ['Importar del escritorio', 'Abrir carpeta para nuevas', 'Original', 'FL Studio', 'Preparar para arrastrar', 'Arrástrame a FL Studio', 'Escuchar el PC', '● Grabar para iMelody', 'Carpeta'];
   // Párrafos de instrucciones solo para el PC (por cómo empiezan).
   var HIDE_PARAGRAPHS = ['Con FL Studio abierto:'];
 

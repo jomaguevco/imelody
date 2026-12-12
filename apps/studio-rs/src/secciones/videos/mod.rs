@@ -1444,6 +1444,7 @@ pub fn Videos(ctx: Ctx) -> impl IntoView {
         let f: Rc<std::cell::RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::new(std::cell::RefCell::new(None));
         let (f2, vivo2) = (f.clone(), vivo.clone());
         let mut last = 0.0f64;
+        let mut last_tick = 0.0f64;
         *f.borrow_mut() = Some(Closure::new(move |now: f64| {
             if !vivo2.get() {
                 return;
@@ -1452,6 +1453,10 @@ pub fn Videos(ctx: Ctx) -> impl IntoView {
                 let _ = js::window().request_animation_frame(cb.as_ref().unchecked_ref());
             }
             let Some(p) = v.pl() else { return };
+            // Escondida (otra sección) y en pausa: no hay nada que mover.
+            if !p.playing.get() && active.try_get_untracked() != Some(true) {
+                return;
+            }
             let sing = view_m.try_get_untracked() == Some("sing");
             if let Some(ph) = playhead_ref.get_untracked() {
                 if !sing {
@@ -1465,9 +1470,12 @@ pub fn Videos(ctx: Ctx) -> impl IntoView {
                 }
             }
             let every = if sing { 1000.0 } else { 33.0 };
-            if now - last < 33.0 {
+            // 30 veces por segundo como mucho: antes dependía de `last`, que cantando solo cambia cada segundo, y
+            // entonces esto corría en todos los fotogramas (le quitaba fluidez al karaoke).
+            if now - last_tick < 33.0 {
                 return;
             }
+            last_tick = now;
             p.tick();
             let d = p.duration();
             if (d - duration_ref.get_value()).abs() > 0.05 {

@@ -127,7 +127,7 @@
     try { return JSON.parse(localStorage.getItem(MEDIA_KEY) || '[]'); } catch (e) { return []; }
   }
   function mediaSave(list) {
-    try { localStorage.setItem(MEDIA_KEY, JSON.stringify(list)); } catch (e) { /* sin espacio */ }
+    try { localStorage.setItem(MEDIA_KEY, JSON.stringify(list)); return true; } catch (e) { return false; /* sin espacio */ }
   }
   function mediaEmit(meta) {
     mediaListeners.slice().forEach(function (fn) { try { fn(meta); } catch (e) { console.error(e); } });
@@ -142,7 +142,7 @@
   function mediaAdd(meta) {
     var list = mediaLoad();
     list.unshift(meta);
-    mediaSave(list);
+    if (!mediaSave(list)) throw new Error('No queda espacio en la app para guardar «' + meta.title + '».');
     mediaEmit(meta);
     var backend = window.imelodyMediaBackend;
     if (backend && typeof backend.analyze === 'function') {
@@ -155,7 +155,24 @@
     if (yt) return 'YouTube · ' + yt[1];
     try { var u = new URL(url); return u.hostname.replace(/^www\./, '') + u.pathname.replace(/\/$/, ''); } catch (e) { return url; }
   }
-  var WAITING = 'Guardado. El análisis en la tablet aún no está disponible.';
+  // Los enlaces (YouTube…) necesitan descargar y separar la canción: eso lo hace iMelody para PC.
+  var WAITING = 'Los enlaces se analizan en iMelody para PC. En el teléfono, elige el archivo de la canción (audio o vídeo).';
+  /* El archivo elegido se guarda entero en IndexedDB y queda «listo» con una sola pista: la mezcla, como «Otros».
+     Con eso la pestaña analiza en el propio teléfono acordes, tonalidad, tempo, compases y melodía (el mismo motor
+     que en el PC, sin separar instrumentos: en el banco de canciones del PC acierta casi lo mismo). */
+  var objectUrls = {};
+  function blobOf(id) { return idb('readonly', function (s) { return s.get(id); }, 'media'); }
+  function addBlob(meta, blob) {
+    return idb('readwrite', function (s) { return s.put(blob, meta.id); }, 'media').then(
+      function () { return mediaAdd(Object.assign(meta, { status: 'ready', progress: '', stems: ['other'], video: /^video\//.test(blob.type) ? 'video' : null })); },
+      function (e) { throw new Error('No cabe en el almacenamiento de la app: ' + (e && e.message || e)); }
+    ).catch(function (e) {
+      // Sin ficha no queda el archivo huérfano ocupando sitio.
+      idb('readwrite', function (s) { return s.delete(meta.id); }, 'media').catch(function () {});
+      A.toast(e.message);
+      return null;
+    });
+  }
   // Dyli flotante y la app son dos páginas: lo que añade una se ve en la otra.
   window.addEventListener('storage', function (e) {
     if (e.key !== MEDIA_KEY) return;
@@ -163,16 +180,17 @@
     try { JSON.parse(e.oldValue || '[]').forEach(function (m) { old[m.id] = JSON.stringify(m); }); } catch (x) { /* nada */ }
     mediaLoad().forEach(function (m) { if (old[m.id] !== JSON.stringify(m)) mediaEmit(m); });
   });
-  var notYet = function () { return Promise.reject(new Error('Aún no se puede en la tablet.')); };
   var media = {
-    list: function () { return Promise.resolve(mediaLoad().filter(function (m) { return !m.deleted; })); },
-    addUrl: function (url) {
-      url = String(url || '').trim();
-      if (!/^https?:\/\/\S+$/i.test(url)) return Promise.reject(new Error('Eso no parece un enlace.'));
-      var dup = mediaLoad().filter(function (m) { return m.source === url && !m.deleted; })[0];
-      if (dup) return Promise.resolve(dup);
-      return Promise.resolve(mediaAdd({ id: 'm' + Date.now().toString(36), title: titleOf(url), source: url, kind: 'url', video: null, status: 'pending', progress: WAITING, stems: [], error: null, added: new Date().toISOString() }));
+    list: function () {
+      // Enlaces guardados con versiones anteriores: en el teléfono nunca se van a analizar, así que no se quedan
+      // «preparándose» para siempre; dicen qué hacer.
+      var all = mediaLoad(), changed = false;
+      all.forEach(function (m) { if (m.kind === 'url' && m.status === 'pending') { m.status = 'failed'; m.error = WAITING; m.progress = ''; changed = true; } });
+      if (changed) mediaSave(all);
+      return Promise.resolve(all.filter(function (m) { return !m.deleted; }));
     },
+    // Un enlace necesita descargar la canción y separarla: en el teléfono no se puede (lo hace iMelody para PC).
+    addUrl: function () { return Promise.reject(new Error(WAITING)); },
     addFile: function () {
       return new Promise(function (resolve) {
         var input = document.createElement('input');
@@ -180,21 +198,48 @@
         input.accept = 'audio/*,video/*';
         input.multiple = true;
         input.onchange = function () {
-          var added = Array.prototype.map.call(input.files || [], function (f, i) {
-            return mediaAdd({ id: 'm' + Date.now().toString(36) + i, title: f.name.replace(/\.[^.]+$/, ''), source: f.name, kind: 'file', video: null, status: 'pending', progress: WAITING, stems: [], error: null, added: new Date().toISOString() });
-          });
-          resolve(added);
+          Promise.all(Array.prototype.map.call(input.files || [], function (f, i) {
+            return addBlob({ id: 'm' + Date.now().toString(36) + i, title: f.name.replace(/\.[^.]+$/, ''), source: f.name, kind: 'file', video: null, status: 'working', progress: 'Guardando…', stems: [], error: null, added: new Date().toISOString() }, f);
+          })).then(function (l) { resolve(l.filter(Boolean)); }, function () { resolve([]); });
         };
+        // Si se cierra el selector sin elegir nada, la promesa no se queda colgada.
+        input.oncancel = function () { resolve([]); };
         input.click();
       });
     },
     addRecording: function (bytes, title) {
       var r = save(bytes, (title || 'Grabación').replace(/[\\/:*?"<>|]/g, '_') + '.webm');
-      return Promise.resolve(mediaAdd({ id: 'm' + Date.now().toString(36), title: title || 'Grabación', source: r.path || '', kind: 'file', video: null, status: 'pending', progress: WAITING, stems: [], error: null, added: new Date().toISOString() }));
+      return addBlob({ id: 'm' + Date.now().toString(36), title: title || 'Grabación', source: r.path || '', kind: 'file', video: null, status: 'working', progress: 'Guardando…', stems: [], error: null, added: new Date().toISOString() }, new Blob([bytes], { type: 'audio/webm' }));
     },
-    read: notYet,
-    videoUrl: function () { return Promise.resolve(null); },
+    // Cualquier pista es la mezcla: en el teléfono no se separan instrumentos.
+    read: function (id) {
+      return blobOf(id).then(function (b) {
+        if (!b) throw new Error('No está el archivo de esta canción en la tablet.');
+        return b.arrayBuffer();
+      }).then(function (ab) { return new Uint8Array(ab); });
+    },
+    videoUrl: function (id) {
+      if (objectUrls[id]) return Promise.resolve(objectUrls[id]);
+      return blobOf(id).then(function (b) {
+        if (!b || !/^video\//.test(b.type)) return null;
+        return (objectUrls[id] = URL.createObjectURL(b));
+      });
+    },
+    analysis: function (id) { return idb('readonly', function (s) { return s.get(id); }, 'analysis').then(function (a) { return a || null; }); },
+    saveAnalysis: function (id, data) {
+      // Borrada mientras se analizaba: no se resucita su análisis.
+      if (!mediaLoad().some(function (m) { return m.id === id && !m.deleted; })) return Promise.resolve(false);
+      return idb('readwrite', function (s) { return s.put(data, id); }, 'analysis').then(function () { return true; }, function () { return false; }); },
     retry: function (id) {
+      var old = mediaLoad().filter(function (x) { return x.id === id; })[0];
+      if (old && old.kind === 'file') {
+        // Un archivo guardado: se borra su análisis y la pestaña lo vuelve a hacer al abrirlo.
+        return idb('readwrite', function (s) { return s.delete(id); }, 'analysis').then(function () {
+          return blobOf(id).then(function (b) { mediaUpdate(id, b ? { status: 'ready', progress: '', stems: ['other'], error: null } : { status: 'failed', error: 'Falta el archivo: vuelve a añadirlo.' }); return !!b; });
+        });
+      }
+      // Un enlace no se puede preparar en el teléfono: sigue con su aviso en vez de quedarse «pendiente».
+      if (old && old.kind === 'url') { mediaUpdate(id, { status: 'failed', error: WAITING, progress: '' }); return Promise.resolve(false); }
       var m = mediaUpdate(id, { status: 'pending', progress: WAITING, error: null });
       var backend = window.imelodyMediaBackend;
       if (m && backend && typeof backend.analyze === 'function') backend.analyze(m, function (patch) { mediaUpdate(id, patch); });
@@ -203,7 +248,11 @@
     remove: function (id) {
       mediaSave(mediaLoad().filter(function (m) { return m.id !== id; }));
       mediaEmit({ id: id, deleted: true });
-      return Promise.resolve(true);
+      if (objectUrls[id]) { URL.revokeObjectURL(objectUrls[id]); delete objectUrls[id]; }
+      return Promise.all([
+        idb('readwrite', function (s) { return s.delete(id); }, 'media'),
+        idb('readwrite', function (s) { return s.delete(id); }, 'analysis'),
+      ]).then(function () { return true; }, function () { return false; });
     },
     reveal: function () { return Promise.resolve(false); },
     onChanged: function (fn) {
@@ -222,16 +271,20 @@
   var dbp = null;
   function db() {
     return dbp || (dbp = new Promise(function (res, rej) {
-      var r = indexedDB.open('imelody-mobile', 1);
-      r.onupgradeneeded = function () { r.result.createObjectStore('scores'); };
+      var r = indexedDB.open('imelody-mobile', 2);
+      // scores: MusicXML · media: el audio o vídeo de cada canción · analysis: sus acordes, tempo y compases
+      r.onupgradeneeded = function () {
+        ['scores', 'media', 'analysis'].forEach(function (n) { if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); });
+      };
       r.onsuccess = function () { res(r.result); };
       r.onerror = function () { rej(r.error); };
     }));
   }
-  function idb(mode, fn) {
+  function idb(mode, fn, store) {
+    store = store || 'scores';
     return db().then(function (d) {
       return new Promise(function (res, rej) {
-        var t = d.transaction('scores', mode), q = fn(t.objectStore('scores'));
+        var t = d.transaction(store, mode), q = fn(t.objectStore(store));
         t.oncomplete = function () { res(q && q.result); };
         t.onerror = function () { rej(t.error); };
       });
@@ -286,7 +339,9 @@
       return new Promise(function (resolve) {
         var input = document.createElement('input');
         input.type = 'file';
-        input.accept = '.musicxml,.xml,.mxl,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,application/xml,text/xml,application/pdf,image/*';
+        // PDF y fotos necesitan el lector de partituras (Audiveris) de iMelody para PC: aquí solo MusicXML.
+        input.accept = '.musicxml,.xml,.mxl,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,application/xml,text/xml';
+        input.oncancel = function () { resolve(scoresLoad()); };
         input.multiple = true;
         input.onchange = function () {
           var files = Array.prototype.slice.call(input.files || []);
@@ -304,12 +359,12 @@
                 return scoreAdd(meta, xml);
               });
             }
-            // PDF o foto: los lee el PC
+            // PDF o foto: los lee iMelody para PC (aquí no hay lector de partituras).
             meta.kind = /\.pdf$/i.test(f.name) ? 'pdf' : 'image';
-            meta.status = 'pending';
-            meta.progress = 'Los PDF y las fotos los lee iMelody en el PC.';
+            meta.status = 'failed';
+            meta.error = 'Los PDF y las fotos de partituras se leen con iMelody para PC. Aquí abre MusicXML (.musicxml, .xml o .mxl).';
             return scoreAdd(meta, null);
-          })).then(function () { resolve(scoresLoad()); });
+          })).then(function () { resolve(scoresLoad()); }, function (e) { A.toast('No se pudo guardar la partitura: ' + (e && e.message || e)); resolve(scoresLoad()); });
         };
         input.click();
       });
