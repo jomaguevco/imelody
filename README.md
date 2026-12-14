@@ -1,3 +1,7 @@
+<p align="center">
+  <img src=".github/banner.svg" alt="Imelody: Estudio de composición musical: teoría, acordes, melodías y MIDI" width="100%">
+</p>
+
 # 🎵 iMelody
 
 Suite musical completa para **composición de canciones**: teoría musical, escalas y
@@ -293,3 +297,9 @@ Próximos pasos sugeridos:
 - Sincronización de proyectos en la nube.
 
 ✅ Empaquetado de escritorio para Windows (Electron, instalador `.exe`).
+
+---
+
+<p align="center">
+  <sub>Hecho por <a href="https://github.com/jomaguevco">José Mariano Guevara</a> · Chiclayo, Perú</sub>
+</p>
