@@ -2,7 +2,7 @@
   <img src=".github/banner.svg" alt="Imelody: Estudio de composición musical: teoría, acordes, melodías y MIDI" width="100%">
 </p>
 
-# 🎵 iMelody
+# iMelody
 
 Suite musical completa para **composición de canciones**: teoría musical, escalas y
 acordes, círculo de quintas, generación de progresiones y descubrimiento de melodías,
@@ -29,7 +29,7 @@ web o móvil más adelante = reutilizar `core`, `audio` y `notation` y cambiar s
 
 ### Qué hace el `core`
 
-- **Notas e intervalos** con ortografía enarmónica correcta (F♯ ≠ G♭).
+- **Notas e intervalos** con ortografía enarmónica correcta (F≠ G).
 - **Escalas y modos**: mayor, menor, los 7 modos griegos, menor armónica/melódica,
   pentatónicas, blues, simétricas (tonos enteros, disminuidas), y más.
 - **Acordes**: tríadas, séptimas, novenas/oncenas/trecenas, suspendidos, inversiones,
@@ -151,9 +151,9 @@ tonalidad, y la secuencia más probable entera (Viterbi) con cambios baratos al 
 Si la tercera es dudosa en toda la canción, el acorde sale como quinta (D5). Así las notas de paso y la melodía no
 inventan acordes. La tonalidad se decide al final con los acordes, como un músico: entre las tonalidades en que
 encajan los acordes que suenan, la del acorde de «casa» (el que más suena, con el que empieza y acaba), y ante la
-duda la mayor. Las notas solas confunden Si♭ con Re menor o Do con Sol. Las canciones de vídeos guardadas con el
+duda la mayor. Las notas solas confunden Sicon Re menor o Do con Sol. Las canciones de vídeos guardadas con el
 análisis viejo se rehacen solas (salvo si las editaste).
-«🎸 Sacar la progresión para tocarla» convierte la canción en algo tocable (core `songs/structure.ts`): las
+«Sacar la progresión para tocarla» convierte la canción en algo tocable (core `songs/structure.ts`): las
 progresiones de la canción (hasta tres ciclos de partes distintas, aunque alguna vuelta cambie un detalle), la estructura en partes A, B… con
 repeticiones (clic para saltar a ese momento), diagramas de cada acorde para el instrumento elegido, acordes sencillos
 (tríadas) o tal cual se detectaron, y para guitarra la cejilla que permite tocarla con formas abiertas. Se puede
@@ -177,7 +177,7 @@ silencios no llevan puntillo. Se dibuja con OpenSheetMusicDisplay y se descarga 
 Whisper (`tools/lyrics.py`, en local y en la GPU): modelo *large-v3* con faster-whisper cuantizado a 8 bits
 (cabe en 6 GB), idioma votado en varios tramos con voz, título como contexto, búsqueda en haz y detector de
 voz; si no se puede, *turbo* con openai-whisper. Cada palabra guarda su seguridad: las dudosas (< 0,5) se
-subrayan. «✎ Editar la letra» permite corregirla entera o pegar otra; `alignLyrics` la vuelve a poner en el
+subrayan. «Editar la letra» permite corregirla entera o pegar otra; `alignLyrics` la vuelve a poner en el
 tiempo de la canción alineándola con lo que se oyó, así que el karaoke sigue sincronizado. La app lo instala la primera vez que se pide
 (pip en el Python de herramientas; el modelo va a `tools\whisper-models`). Se guarda junto a las pistas
 (`lyrics.json`) con el momento de cada palabra. Cada acorde va sobre la palabra en la que cambia; las intros y los
@@ -231,11 +231,11 @@ instrumento», y la altura se mide con YIN cada ~40 ms (`useVoiceInput.ts`).
 
 Un **MIDI multipista** (`analysis/songExport.ts` + `multitrackToMidi`) lleva acordes, bajo, guitarras, piano,
 voz y batería (canal 10), con el tempo, el compás y las barras de la canción, listo para FL Studio.
-«⬇ Exportar para FL Studio» crea en la carpeta del vídeo una carpeta `FL Studio` con ese MIDI, cada pista separada en
+«Exportar para FL Studio» crea en la carpeta del vídeo una carpeta `FL Studio` con ese MIDI, cada pista separada en
 WAV (mismo silencio inicial que el MIDI, para que todo quede alineado al soltarlo en el Playlist) y un `LEEME.txt`.
-Para practicar, el vídeo se reproduce al 50-100 % sin cambiar el tono y puede repetir 1, 2, 4 u 8 compases (🔁 en
+Para practicar, el vídeo se reproduce al 50-100 % sin cambiar el tono y puede repetir 1, 2, 4 u 8 compases (en
 cada pasaje de la guitarra o el ritmo de batería). Las tablaturas sacadas de un vídeo se pueden corregir con
-«✎ Editar» (traste, cuerda, mover ±½ tiempo, borrar o añadir notas) y guardar con los trastes exactos. Las tablaturas
+«Editar» (traste, cuerda, mover ±½ tiempo, borrar o añadir notas) y guardar con los trastes exactos. Las tablaturas
 que se abren desde un vídeo, una canción o una partitura muestran «← Volver al vídeo / a la canción / a la
 partitura», y «Ver en Explorar» abre directamente esa canción.
 **Explorar** tiene tres apartados según cómo se toca cada cosa (y qué se exportará a un DAW): Canciones (acordes
@@ -280,7 +280,7 @@ cuerda al aire que vibra sola suena como música: activa la puerta de ruido de l
 
 ## Estado y hoja de ruta
 
-✅ Motor de teoría completo y testeado (53 tests) · audio + MIDI (export multipista) · notación ·
+Sí Motor de teoría completo y testeado (53 tests) · audio + MIDI (export multipista) · notación ·
 app con 5 paneles: escalas/acordes, círculo de quintas, progresiones, melodías y **Compositor**.
 
 El **Compositor** ensambla la canción por secciones (intro/estrofa/estribillo/puente…), cada una
@@ -296,7 +296,7 @@ Próximos pasos sugeridos:
 - Versión **móvil** (Capacitor/React Native) reutilizando el núcleo.
 - Sincronización de proyectos en la nube.
 
-✅ Empaquetado de escritorio para Windows (Electron, instalador `.exe`).
+Sí Empaquetado de escritorio para Windows (Electron, instalador `.exe`).
 
 ---
 
